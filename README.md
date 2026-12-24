@@ -67,3 +67,4 @@ Open a **Ready** campaign and go to the **Mergo** tab. A Draft shows only "Mark 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): layers, folder structure, data model, future Supabase integration
 - [docs/MERGO.md](docs/MERGO.md): verified Mergo facts, manual steps, safety rules
 - [docs/PLAN.md](docs/PLAN.md): phase plan, status, open questions
+- [docs/LIVE-TEST.md](docs/LIVE-TEST.md): Phase 4 live Mergo test record

@@ -23,11 +23,21 @@ Mergo Mail Merge is a Google Workspace add-on. It runs inside Google Sheets, Gma
 
 - **No public API, webhook or Zapier integration.** An outside app cannot start a Mergo campaign or read its results. This tool will **not** try to automate Mergo.
 - **Importing Excel (.xlsx) or CSV straight into Mergo.** The Marketplace listing mentions Excel and CSV, but the help center describes only Google Sheets. The supported path is therefore: open the .xlsx in Google Sheets, then run Mergo there.
-- **The values Mergo writes in "Merge status", and the format of "Merge date".** The app shows both exactly as written and never maps them to statuses of its own. The live test will show the real values.
+- **The values Mergo writes in "Merge status", and the format of "Merge date".** The app shows both exactly as written and never maps them to statuses of its own. The live test saw `SENT` and no Merge date column (see below).
 - **Exporting the tracking report** (opens, clicks, bounces). Those numbers stay in Mergo. This tool will not show them.
 - **Unsubscribe link behaviour, and whether Mergo skips people who opted out earlier.** The Marketplace listing mentions an unsubscribe link, but the help center pages we read don't describe it. To be checked in the live test.
 - **Whether Mergo skips rows it already sent.** To be safe, use a fresh sheet for every campaign.
 - **Per-plan quotas.** The pricing page did not load. The Marketplace listing says the free plan allows up to 30 emails per campaign. Gmail's own limits also apply: about 2,000 emails a day for most Google Workspace accounts ([Google](https://support.google.com/mail/answer/12921167)).
+
+## Observed in the live test (24 Dec 2026, free plan)
+
+Details are in [LIVE-TEST.md](LIVE-TEST.md).
+
+- Merge status for a delivered row: `SENT`, in capitals.
+- No "Merge date" column was written.
+- The .xlsx downloaded from Google Sheets contains about 1,000 empty rows. The import skips them.
+- Formatting pasted into the Gmail draft (paragraphs, list, line break, italics) arrived intact.
+- 1 of 3 test emails landed in Spam.
 
 ## How this tool fits Mergo
 

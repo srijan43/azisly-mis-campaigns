@@ -144,6 +144,23 @@ test('result workbook is read as displayed text', () => {
   assert.match(readResultWorkbook(new ArrayBuffer(0)).error, /empty/);
 });
 
+test('live-test shape: only a Merge status column, "SENT", and ~1000 blank rows from Google Sheets', () => {
+  // Mirrors the real Mergo result sheet from the Phase 4 live test, with fictional addresses.
+  const head = ['Email', 'Name', 'Course', 'Passing Year', 'College', 'Merge status'];
+  const sent = [['t1@example.org', 'A', 'BTech', '2025', 'X', 'SENT'], ['t2@example.org', 'B', 'PGDM', '2026', 'your college', 'SENT'], ['t3@example.org', 'C', 'MBA', '2025', 'Y', 'SENT']];
+  const blanks = Array.from({ length: 997 }, () => ['', '', '', '', '', '']);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...sent, ...blanks]), 'Mergo live test');
+  const { aoa, startRow } = readResultWorkbook(XLSX.write(wb, { bookType: 'xlsx', type: 'array' }));
+  const sheet = readResultSheet(aoa, startRow);
+  assert.equal(sheet.error, undefined);
+  const r = reconcileResults(sheet, sent.map(x => ({ Email: x[0] })));
+  assert.equal(r.matched.length, 3);
+  assert.deepEqual(r.matched.map(m => [m.mergeStatus, m.mergeDate]), [['SENT', ''], ['SENT', ''], ['SENT', '']]);
+  assert.deepEqual([r.missing.length, r.unmatched.length, r.duplicates.length], [0, 0, 0]);
+  assert.deepEqual(r.statusCounts, { SENT: 3 });
+});
+
 test('bestExportFor picks the export the result sheet belongs to', () => {
   const live = rec('live', [{ 'Email': 'a@x.org' }, { 'Email': 'b@x.org' }]);
   const testEx = rec('test', [{ 'Email': 't1@x.org' }]);
