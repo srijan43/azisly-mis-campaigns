@@ -28,16 +28,76 @@
     </header>
 
     <section class="page" data-view="audience">
-      <div class="card">
-        <h2>Candidates</h2>
-        <p class="sub" id="sourceInfo">Loading Candidates…</p>
-        <p class="next">Phase 2: import cleaned MIS Excel files, Course and Passing Year filters, search, pagination and recipient selection.</p>
+      <!-- Import -->
+      <div class="card" id="importCard">
+        <div class="row between wrap">
+          <div>
+            <h2>Import Candidates</h2>
+            <p class="sub">Upload an .xlsx file in the Azisly MIS template format. Every row is cleaned with the official MIS rules. Rows that need fixing and duplicates (same phone or Mail ID) are not imported.</p>
+          </div>
+          <div class="row wrap gap8">
+            <button class="btn outline" id="tplBtn" type="button">Download template</button>
+            <button class="btn ghost" id="sampleBtn" type="button">Try sample file</button>
+            <button class="btn ghost" id="seedBtn" type="button">Load 50 fictional Candidates</button>
+          </div>
+        </div>
+        <label class="drop" id="drop" tabindex="0">
+          <input type="file" id="fileIn" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+          <b>Drag and drop an .xlsx file here</b>
+          <span>or <u>choose a file</u></span>
+        </label>
+        <div class="notice err" id="importErr" role="alert" hidden></div>
+
+        <div id="summary" hidden>
+          <div class="row between wrap summary-head">
+            <h3 id="summaryTitle">Import summary</h3>
+            <button class="link" id="summaryClose" type="button">Hide summary</button>
+          </div>
+          <div class="stats">
+            <div class="stat"><b id="stTotal">0</b><span>Rows read</span></div>
+            <div class="stat g"><b id="stImported">0</b><span>Imported</span></div>
+            <div class="stat r"><b id="stFix">0</b><span>Need fix (not imported)</span></div>
+            <div class="stat a"><b id="stDup">0</b><span>Duplicates (skipped)</span></div>
+            <div class="stat"><b id="stFixed">0</b><span>Cells auto-corrected</span></div>
+          </div>
+          <div id="issuesWrap">
+            <p class="sub small">Rows not imported. Fix them in Excel and upload the file again.</p>
+            <div class="scroll"><table class="tbl" id="issuesTable"></table></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Candidates -->
+      <div class="card" id="candCard">
+        <div class="toolbar">
+          <input class="search" id="search" type="search" placeholder="Search name, Mail ID, phone or college" aria-label="Search Candidates">
+          <div class="ms" id="msCourse"></div>
+          <div class="ms" id="msYear"></div>
+          <button class="link" id="resetFilters" type="button">Reset filters</button>
+        </div>
+        <div class="chips" id="chips"></div>
+
+        <div class="selbar" id="selbar">
+          <div class="counts" aria-live="polite"><b id="matchCount">0</b> matching <span class="muted" id="totalCount"></span> · <b id="selCount">0</b> selected</div>
+          <div class="row wrap gap8">
+            <button class="btn outline" id="selectAllBtn" type="button">Select all matching</button>
+            <button class="link" id="clearSel" type="button">Clear selection</button>
+            <button class="btn primary" id="createBtn" type="button" disabled>Create Campaign</button>
+          </div>
+        </div>
+        <div class="notice info" id="pageNotice" hidden></div>
+
+        <div class="scroll"><table class="tbl" id="candTable"></table></div>
+        <div class="empty" id="candEmpty" hidden></div>
+        <div class="pager" id="pager"></div>
+        <div class="foot"><button class="link danger" id="clearAllBtn" type="button">Clear all Candidates from this browser</button></div>
       </div>
     </section>
 
     <section class="page" data-view="builder" hidden>
       <div class="card">
         <h2>Campaign builder</h2>
+        <div id="handoff"></div>
         <p class="next">Phase 3: campaign name, subject, body, personalisation variables, preview, drafts and recipient review.</p>
       </div>
     </section>
@@ -50,6 +110,13 @@
     </section>
   </main>
 </div>
+
+<dialog id="confirmDlg">
+  <h2>Clear all Candidates?</h2>
+  <p>This deletes every Candidate saved in this browser by this prototype. The official Azisly MIS is not affected. This can't be undone.</p>
+  <div class="row end gap8"><button class="btn outline" id="dlgNo" type="button">Cancel</button><button class="btn red" id="dlgYes" type="button">Clear all Candidates</button></div>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
 <script type="module" src="/src/main.js"></script>
 </body>
 </html>

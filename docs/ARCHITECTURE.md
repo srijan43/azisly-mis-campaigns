@@ -42,23 +42,25 @@ azisly-mis-campaigns/
       fictional-candidates.js   50 fictional Candidates            (Phase 1)
     domain/
       candidate.js        MIS schema fields and constraints        (Phase 1)
-      mis-rules.js        copy of azisly-mis/frontend/src/rules.js (Phase 2, if approved)
+      mis-rules.js        unchanged copy of azisly-mis/frontend/src/rules.js (Phase 2)
+      importer.js         sheet rows to Candidates: MIS cleaning, duplicates, summary (Phase 2)
       audience.js         filter (OR within, AND across), search, paging,
                           select-all-filtered, de-duplication      (Phase 2)
       personalise.js      variables, render, unresolved-tag check  (Phase 3)
       campaign.js         campaign model and status rules          (Phase 3, 5)
     services/
       candidates/index.js       fixture source                     (Phase 1)
-      candidates/excel.js       cleaned MIS Excel import           (Phase 2)
+      candidates/local.js       LocalStorage store, unique Mail ID and phone (Phase 2)
+      handoff.js                Audience to Builder selection handoff (Phase 2)
       campaigns/local.js        drafts and history in localStorage (Phase 3)
       suppression/local.js      opt-out list                       (Phase 4)
       mergo/adapter.js          recipient sheet build, results parse (Phase 4)
       excel.js                  SheetJS read and write helpers     (Phase 2)
     views/
-      audience.js  builder.js  review.js  history.js
+      ui.js  audience.js  builder.js  review.js  history.js
   tests/
     *.test.js             node --test unit tests
-    e2e.cjs               Playwright browser tests                 (Phase 6)
+    e2e.mjs               Playwright browser tests                 (from Phase 2)
 ```
 
 ## Data model

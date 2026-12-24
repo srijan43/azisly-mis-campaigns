@@ -1,0 +1,2 @@
+# Keep the MIS rules copy byte-for-byte identical to the official file (a test compares hashes)
+src/domain/mis-rules.js -text
