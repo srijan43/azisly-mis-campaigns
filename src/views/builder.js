@@ -1,36 +1,392 @@
-/* Campaign Builder (Phase 2 part): shows the recipients handed over from Audience.
-   The editor itself (name, subject, body, variables, preview, drafts) arrives in Phase 3. */
-import { $, esc, fmtN, plural } from './ui.js';
-import { loadAudienceHandoff } from '../services/handoff.js';
-import { resolveRecipients } from '../domain/audience.js';
+/* Campaign builder: campaign list, editor (name, subject, rich-text body, variables,
+   templates), recipients, review checklist and a live personalised preview.
+   DOM only: rules live in src/domain, storage in src/services. */
+import { $, $$, esc, fmtN, plural, toast, ask, fmtTime } from './ui.js';
+import { loadAudienceHandoff, clearAudienceHandoff } from '../services/handoff.js';
+import {
+  createCampaign, updateCampaign, applyTemplate, removeRecipient, restoreRecipients, validateCampaign,
+  markReady, backToDraft, isLocked, displayName, STATUS, LIMITS,
+} from '../domain/campaign.js';
+import { TEMPLATES, templateById } from '../domain/templates.js';
+import { VARIABLES, token, renderText, renderHtml } from '../domain/personalise.js';
+import { sanitizeHtml, safeHref, htmlToText } from '../domain/sanitize.js';
 
-const PREVIEW_ROWS = 10;
+const REC_PAGE = 10;
+const now = () => new Date().toISOString();
 
-export function mountBuilder({ store, storage }) {
-  async function render() {
-    const box = $('#handoff');
+// The preview document. The iframe is sandboxed (no scripts) and this CSP blocks every external load.
+const previewDoc = body => `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>
+  html,body{margin:0;background:#fff}
+  body{padding:22px 26px 26px;font:15px/1.6 Arial,Helvetica,sans-serif;color:#202124;overflow-wrap:anywhere}
+  p{margin:0 0 12px} ul,ol{margin:0 0 12px;padding-left:22px} li{margin:2px 0} a{color:#1a5fb4}
+  mark{border-radius:3px;padding:0 2px;color:inherit}
+  mark.v{background:#E3EEFB} mark.fb{background:#FFF1CC} mark.miss{background:#FDE2DE;color:#9B1C12}
+  mark.bad{background:#C8372D;color:#fff}
+  .empty{color:#8A97A6;font-style:italic}
+</style></head><body>${body}</body></html>`;
+
+export function mountBuilder({ store, campaigns, storage, navigate }) {
+  const S = { c: null, tab: 'content', pv: 0, recPage: 0, recQ: '', lastField: 'body', range: null, dirty: false, saveTimer: null, pvTimer: null };
+  const body = $('#cBody'), subject = $('#cSubject'), name = $('#cName'), fb = $('#fbCollege');
+
+  /* ================= routing ================= */
+  async function render(param) {
+    await flush();
     const h = loadAudienceHandoff(storage);
-    if (!h || !h.candidateIds.length) {
-      box.innerHTML = `<p class="sub">No recipients yet. On <a href="#audience">Audience</a>, select Candidates and click <b>Create Campaign</b>.</p>`;
+    if (h && h.candidateIds.length) {                    // "Create Campaign" on Audience: start a new draft
+      clearAudienceHandoff(storage);
+      const all = await store.listAll();
+      const byId = new Map(all.map(c => [c.id, c]));
+      const picked = h.candidateIds.map(id => byId.get(id)).filter(Boolean);
+      if (picked.length) {
+        const c = createCampaign({ id: crypto.randomUUID(), now: now(), candidates: picked, filters: h.filters });
+        await campaigns.save(c);
+        toast(`✔ New campaign with ${plural(c.recipients.length, 'recipient')}`, 'ok');
+        navigate(`builder/${c.id}`, true);
+        return;
+      }
+    }
+    if (param) await open(param);
+    else await showList();
+  }
+
+  async function showList() {
+    S.c = null;
+    $('#bEdit').hidden = true;
+    $('#bList').hidden = false;
+    const list = await campaigns.list();
+    $('#campEmpty').hidden = !!list.length;
+    $('#campTable').innerHTML = list.length ? `<thead><tr><th>Campaign</th><th>Status</th><th>Recipients</th><th>Template</th><th>Last saved</th><th></th></tr></thead><tbody>${
+      list.map(c => `<tr>
+        <td data-l="Campaign"><a href="#builder/${esc(c.id)}" class="strong">${esc(displayName(c))}</a><div class="muted small">${esc(c.subject || 'No subject yet')}</div></td>
+        <td data-l="Status"><span class="status ${esc(String(c.status).toLowerCase())}">${esc(c.status)}</span></td>
+        <td data-l="Recipients">${fmtN(c.recipients.length)}</td>
+        <td data-l="Template">${esc(templateById(c.templateId)?.name || '–')}</td>
+        <td data-l="Last saved">${esc(fmtTime(c.updatedAt))}</td>
+        <td class="actions"><a class="btn outline" href="#builder/${esc(c.id)}">${c.status === STATUS.DRAFT ? 'Edit' : 'Open'}</a>
+          <button class="link danger" type="button" data-del="${esc(c.id)}">Delete</button></td></tr>`).join('')}</tbody>` : '';
+  }
+  $('#campTable').addEventListener('click', async e => {
+    const b = e.target.closest('[data-del]');
+    if (!b) return;
+    const c = await campaigns.get(b.dataset.del);
+    if (!c || !(await ask('Delete this campaign?', `"${displayName(c)}" will be removed from this browser. This can't be undone.`, 'Delete campaign', { danger: true }))) return;
+    await campaigns.remove(c.id);
+    toast('Campaign deleted');
+    showList();
+  });
+
+  async function open(id) {
+    const c = await campaigns.get(id);
+    if (!c) { toast('That campaign was not found in this browser', 'err'); navigate('builder', true); return; }
+    S.c = c; S.pv = 0; S.recPage = 0; S.recQ = ''; S.range = null; S.dirty = false;
+    $('#bList').hidden = true;
+    $('#bEdit').hidden = false;
+    name.value = c.name;
+    subject.value = c.subject;
+    body.innerHTML = sanitizeHtml(c.bodyHtml);
+    fb.value = c.fallbacks?.College ?? '';
+    $('#rcSearch').value = '';
+    $('#cSaved').textContent = `Saved ${fmtTime(c.updatedAt)}`;
+    renderAll();
+  }
+
+  /* ================= saving ================= */
+  function scheduleSave() {
+    S.dirty = true;
+    $('#cSaved').textContent = 'Unsaved changes';
+    clearTimeout(S.saveTimer);
+    S.saveTimer = setTimeout(flush, 700);
+  }
+  async function flush() {
+    clearTimeout(S.saveTimer);
+    if (!S.dirty || !S.c) return;
+    try {
+      await campaigns.save(S.c);
+      S.dirty = false;
+      $('#cSaved').textContent = `Saved ${fmtTime(S.c.updatedAt)}`;
+    } catch (err) { toast(err.message, 'err'); }
+  }
+  $('#saveDraft').addEventListener('click', async () => {
+    if (!S.c) return;
+    S.dirty = true;
+    await flush();
+    if (!S.dirty) toast(S.c.status === STATUS.DRAFT ? '✔ Draft saved' : '✔ Saved', 'ok');
+  });
+  window.addEventListener('beforeunload', () => { if (S.dirty && S.c) campaigns.save(S.c); });   // the store writes synchronously
+
+  function change(patch) {
+    if (!S.c || isLocked(S.c)) return;
+    S.c = updateCampaign(S.c, patch, now());
+    scheduleSave();
+    renderHeader();
+    schedulePreview();
+  }
+
+  /* ================= editor ================= */
+  name.addEventListener('input', () => change({ name: name.value }));
+  subject.addEventListener('input', () => { change({ subject: subject.value }); renderSubjectCount(); });
+  fb.addEventListener('input', () => change({ fallbacks: { College: fb.value } }));
+  body.addEventListener('input', () => change({ bodyHtml: body.innerHTML }));
+  subject.addEventListener('focus', () => { S.lastField = 'subject'; });
+  body.addEventListener('focus', () => { S.lastField = 'body'; });
+  document.addEventListener('selectionchange', () => {
+    const sel = getSelection();
+    if (sel.rangeCount && body.contains(sel.anchorNode)) S.range = sel.getRangeAt(0).cloneRange();
+  });
+  try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch { /* not supported */ }
+
+  function focusBody() {
+    body.focus();
+    const sel = getSelection();
+    sel.removeAllRanges();
+    if (S.range && body.contains(S.range.startContainer)) sel.addRange(S.range);
+    else { const r = document.createRange(); r.selectNodeContents(body); r.collapse(false); sel.addRange(r); }
+  }
+
+  // Pasted or dropped content is sanitised before it enters the editor.
+  body.addEventListener('paste', e => {
+    e.preventDefault();
+    const html = e.clipboardData.getData('text/html'), text = e.clipboardData.getData('text/plain');
+    if (html) document.execCommand('insertHTML', false, sanitizeHtml(html));
+    else if (text) document.execCommand('insertText', false, text);
+  });
+  body.addEventListener('drop', e => {
+    e.preventDefault();
+    const text = e.dataTransfer.getData('text/plain');
+    if (text) document.execCommand('insertText', false, text);
+  });
+
+  $('.etools').addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+  $('.etools').addEventListener('click', e => {
+    const b = e.target.closest('[data-cmd]');
+    if (!b || !S.c || isLocked(S.c)) return;
+    if (b.dataset.cmd === 'link') return openLink();
+    focusBody();
+    document.execCommand(b.dataset.cmd, false, null);
+  });
+
+  // Links: only http, https and mailto (checked again by the sanitiser).
+  const linkDlg = $('#linkDlg'), linkUrl = $('#linkUrl');
+  function openLink() {
+    const sel = getSelection();
+    if (!S.range || S.range.collapsed) { toast('Select the text to turn into a link first'); return; }
+    $('#linkErr').textContent = '';
+    linkUrl.value = sel.anchorNode?.parentElement?.closest('a')?.getAttribute('href') || '';
+    linkDlg.showModal();
+    linkUrl.focus();
+  }
+  $('#linkNo').addEventListener('click', () => linkDlg.close());
+  $('#linkForm').addEventListener('submit', e => {
+    e.preventDefault();
+    let v = linkUrl.value.trim();
+    if (v && !/^[a-z][a-z0-9+.-]*:/i.test(v)) v = (/@/.test(v) && !v.includes('/') ? 'mailto:' : 'https://') + v;
+    const href = safeHref(v);
+    if (!href) { $('#linkErr').textContent = 'Use a web address starting with https:// or http://, or an email address.'; return; }
+    linkDlg.close();
+    focusBody();
+    document.execCommand('createLink', false, href);
+  });
+
+  /* ================= variables ================= */
+  $('#varBtns').innerHTML = VARIABLES.map(v => `<button class="varbtn" type="button" data-var="${esc(v.tag)}" title="Insert ${esc(token(v.tag))}${v.required ? '' : ' (optional value)'}">${esc(token(v.tag))}</button>`).join('');
+  $('#varBtns').addEventListener('mousedown', e => { if (e.target.closest('[data-var]')) e.preventDefault(); });
+  $('#varBtns').addEventListener('click', e => {
+    const b = e.target.closest('[data-var]');
+    if (!b || !S.c || isLocked(S.c)) return;
+    const t = token(b.dataset.var);
+    if (S.lastField === 'subject') {
+      subject.focus();
+      const a = subject.selectionStart ?? subject.value.length, z = subject.selectionEnd ?? a;
+      subject.setRangeText(t, a, z, 'end');
+      subject.dispatchEvent(new Event('input'));
+    } else {
+      focusBody();
+      document.execCommand('insertText', false, t);
+    }
+  });
+
+  /* ================= templates ================= */
+  function renderTemplates() {
+    $('#tpls').innerHTML = TEMPLATES.map(t => `<button class="tpl${S.c.templateId === t.id ? ' on' : ''}" type="button" data-tpl="${esc(t.id)}" ${isLocked(S.c) ? 'disabled' : ''}>
+      <b>${esc(t.name)}</b><span>${esc(t.description)}</span>${S.c.templateId === t.id ? '<em>Loaded</em>' : ''}</button>`).join('');
+  }
+  $('#tpls').addEventListener('click', async e => {
+    const b = e.target.closest('[data-tpl]');
+    if (!b || !S.c || isLocked(S.c)) return;
+    const t = templateById(b.dataset.tpl);
+    const hasContent = S.c.subject.trim() || htmlToText(S.c.bodyHtml);
+    if (hasContent && !(await ask('Replace the subject and body?', `The "${t.name}" template will replace your current subject and body. The campaign name and recipients stay.`, 'Use template'))) return;
+    S.c = applyTemplate(S.c, t, now());
+    subject.value = S.c.subject;
+    body.innerHTML = S.c.bodyHtml;
+    scheduleSave();
+    renderAll();
+    toast(`"${t.name}" loaded. Edit it as you like.`);
+  });
+
+  /* ================= recipients ================= */
+  function filterText(f) {
+    if (!f) return 'Selected on Audience.';
+    const parts = [f.courses?.length && `Course: ${f.courses.join(', ')}`, f.years?.length && `Passing Out Year: ${f.years.join(', ')}`, f.q?.trim() && `Search: "${f.q.trim()}"`].filter(Boolean);
+    return parts.length ? `Filters on Audience when created: ${parts.join(' · ')}` : 'Selected on Audience without filters.';
+  }
+  function renderRecipients() {
+    const c = S.c, locked = isLocked(c);
+    $('#rcCount').textContent = fmtN(c.recipients.length);
+    $('#rcFilters').textContent = filterText(c.audience?.filters);
+    const by = (k) => { const m = new Map(); c.recipients.forEach(r => m.set(r[k], (m.get(r[k]) || 0) + 1)); return [...m].sort((a, b) => String(a[0]).localeCompare(String(b[0]))); };
+    $('#rcBreakdown').innerHTML = c.recipients.length ? [...by('course').map(([k, n]) => `<span class="chip plain">${esc(k)} · ${n}</span>`), ...by('passing_year').map(([k, n]) => `<span class="chip plain year">${esc(k)} · ${n}</span>`)].join('') : '';
+    const q = S.recQ.trim().toLowerCase();
+    const list = c.recipients.map((r, i) => ({ r, i })).filter(({ r }) => !q || [r.name, r.email, r.course, r.college, r.passing_year].some(v => String(v).toLowerCase().includes(q)));
+    const pages = Math.max(1, Math.ceil(list.length / REC_PAGE));
+    S.recPage = Math.min(S.recPage, pages - 1);
+    const rows = list.slice(S.recPage * REC_PAGE, S.recPage * REC_PAGE + REC_PAGE);
+    $('#rcTable').innerHTML = rows.length ? `<thead><tr><th>Name</th><th>Mail ID</th><th>Course</th><th>Passing Out Year</th><th>College</th><th></th></tr></thead><tbody>${
+      rows.map(({ r, i }) => `<tr class="${i === S.pv ? 'cur' : ''}">
+        <td data-l="Name">${esc(r.name)}</td><td data-l="Mail ID">${esc(r.email)}</td><td data-l="Course">${esc(r.course)}</td>
+        <td data-l="Passing Out Year">${esc(r.passing_year)}</td><td data-l="College">${r.college ? esc(r.college) : '<span class="muted">–</span>'}</td>
+        <td class="actions"><button class="link" type="button" data-rc-pv="${i}">Preview</button>
+          <button class="icon rm" type="button" data-rc-rm="${esc(r.candidateId)}" aria-label="Remove ${esc(r.name)}" title="Remove" ${locked ? 'disabled' : ''}>×</button></td></tr>`).join('')}</tbody>` : '';
+    $('#rcEmpty').hidden = !!rows.length;
+    $('#rcEmpty').innerHTML = c.recipients.length ? '<p>No recipients match this search.</p>' : '<p>No recipients left. Restore removed ones, or select Candidates on Audience to start a new campaign.</p>';
+    $('#rcPager').innerHTML = pages > 1 ? `<button class="btn outline" type="button" data-rp="-1" ${S.recPage ? '' : 'disabled'}>‹ Previous</button><span>Page ${S.recPage + 1} of ${pages}</span><button class="btn outline" type="button" data-rp="1" ${S.recPage < pages - 1 ? '' : 'disabled'}>Next ›</button>` : '';
+    $('#rcRemoved').innerHTML = c.removed.length ? `${plural(c.removed.length, 'recipient')} removed · <button class="link" type="button" id="rcRestore" ${locked ? 'disabled' : ''}>Restore all</button>` : '';
+  }
+  $('#rcSearch').addEventListener('input', e => { S.recQ = e.target.value; S.recPage = 0; renderRecipients(); });
+  $('[data-panel="recipients"]').addEventListener('click', e => {
+    const rm = e.target.closest('[data-rc-rm]'), pv = e.target.closest('[data-rc-pv]'), pg = e.target.closest('[data-rp]');
+    if (rm && !isLocked(S.c)) {
+      const r = S.c.recipients.find(x => x.candidateId === rm.dataset.rcRm);
+      S.c = removeRecipient(S.c, rm.dataset.rcRm, now());
+      S.pv = Math.min(S.pv, Math.max(0, S.c.recipients.length - 1));
+      scheduleSave(); renderAll();
+      toast(`${r?.name || 'Recipient'} removed`);
+    } else if (pv) { S.pv = Number(pv.dataset.rcPv); renderPreview(); renderRecipients(); if (matchMedia('(max-width: 1100px)').matches) $('.pcol').scrollIntoView({ behavior: 'smooth' }); }
+    else if (pg) { S.recPage += Number(pg.dataset.rp); renderRecipients(); }
+    else if (e.target.id === 'rcRestore' && !isLocked(S.c)) { S.c = restoreRecipients(S.c, now()); scheduleSave(); renderAll(); toast('Removed recipients restored'); }
+  });
+
+  /* ================= review ================= */
+  function renderReview() {
+    const c = S.c, v = validateCampaign(c);
+    const t = templateById(c.templateId);
+    const dd = [
+      ['Campaign name', esc(displayName(c))], ['Subject', esc(c.subject || '–')], ['Status', `<span class="status ${esc(c.status.toLowerCase())}">${esc(c.status)}</span>`],
+      ['Recipients', fmtN(c.recipients.length) + (c.removed.length ? ` <span class="muted">(${fmtN(c.removed.length)} removed)</span>` : '')],
+      ['Template', esc(t ? `${t.name} (edited copy)` : 'None')], ['If College is empty', c.fallbacks?.College ? `"${esc(c.fallbacks.College)}"` : '<span class="muted">left blank</span>'],
+      ['Created', esc(fmtTime(c.createdAt))], ['Last change', esc(fmtTime(c.updatedAt))], ...(c.readyAt ? [['Marked Ready', esc(fmtTime(c.readyAt))]] : []),
+    ];
+    $('#rvDetails').innerHTML = dd.map(([k, val]) => `<dt>${k}</dt><dd>${val}</dd>`).join('');
+    const icon = { ok: '✓', warn: '!', error: '✕' };
+    $('#rvList').innerHTML = v.items.map(i => `<li class="${i.level}" data-check="${esc(i.id)}"><span class="ic" aria-hidden="true">${icon[i.level]}</span>
+      <div><b>${esc(i.label)}</b><span>${esc(i.detail)}</span></div><span class="sr">${i.level === 'ok' ? 'passed' : i.level === 'warn' ? 'warning' : 'error'}</span></li>`).join('');
+    $('#rvSummary').innerHTML = v.errors ? `<span class="tag r">${plural(v.errors, 'error')}</span> ${v.warnings ? `<span class="tag a">${plural(v.warnings, 'warning')}</span>` : ''}`
+      : v.warnings ? `<span class="tag a">${plural(v.warnings, 'warning')}</span> <span class="muted">Ready is allowed</span>` : '<span class="tag g">All checks passed</span>';
+    const mr = $('#markReady');
+    mr.hidden = c.status !== STATUS.DRAFT;
+    mr.disabled = !v.ready;
+    mr.title = v.ready ? '' : 'Fix the errors in the checklist first';
+    const pill = $('#tabIssues');
+    pill.textContent = v.errors ? String(v.errors) : '✓';
+    pill.className = `pill ${v.errors ? 'r' : 'g'}`;
+  }
+  $('#markReady').addEventListener('click', async () => {
+    if (!S.c || !validateCampaign(S.c).ready) return;
+    if (!(await ask('Mark this campaign as Ready?', `Its content and ${plural(S.c.recipients.length, 'recipient')} will be locked for the Mergo handoff. You can move it back to Draft at any time. Nothing is sent.`, 'Mark as Ready'))) return;
+    S.c = markReady(S.c, now());
+    S.dirty = true; await flush();
+    renderAll();
+    toast('✔ Campaign is Ready', 'ok');
+  });
+  $('#toDraft').addEventListener('click', async () => {
+    if (!S.c || S.c.status !== STATUS.READY) return;
+    S.c = backToDraft(S.c, now());
+    S.dirty = true; await flush();
+    renderAll();
+    toast('Back to Draft. You can edit again.');
+  });
+
+  /* ================= preview ================= */
+  function schedulePreview() { clearTimeout(S.pvTimer); S.pvTimer = setTimeout(() => { renderPreview(); renderReview(); }, 120); }
+  function renderPreview() {
+    const c = S.c, n = c.recipients.length;
+    S.pv = Math.min(Math.max(0, S.pv), Math.max(0, n - 1));
+    const r = c.recipients[S.pv];
+    $('#pvPos').textContent = n ? `${fmtN(S.pv + 1)} of ${fmtN(n)}` : '0 of 0';
+    $('#pvPrev').disabled = S.pv <= 0;
+    $('#pvNext').disabled = S.pv >= n - 1;
+    const marks = $('#pvMarks').checked;
+    if (!r) {
+      $('#pvTo').textContent = 'No recipients';
+      $('#pvSubject').textContent = c.subject || '(no subject)';
+      $('#pvFrame').srcdoc = previewDoc('<p class="empty">Add recipients to see a personalised preview.</p>');
+      $('#pvNote').textContent = '';
       return;
     }
-    const all = await store.listAll();
-    const { recipients } = resolveRecipients(all, h.candidateIds);
-    const missing = h.candidateIds.length - recipients.length;
-    // Describe the recipients themselves (filters may have changed after they were picked)
-    const uniq = (k, num) => [...new Set(recipients.map(c => c[k]))].sort(num ? (a, b) => a - b : undefined);
-    const used = recipients.length ? [`Course: ${uniq('course').join(', ')}`, `Passing Out Year: ${uniq('passing_year', true).join(', ')}`] : [];
-    box.innerHTML = `
-      <div class="handoff-head">
-        <div><b id="recipientCount">${fmtN(recipients.length)}</b> ${recipients.length === 1 ? 'recipient' : 'recipients'} from Audience
-          ${used.length ? `<span class="muted">· ${esc(used.join(' · '))}</span>` : ''}</div>
-        <a class="btn outline" href="#audience">Change recipients</a>
-      </div>
-      ${missing ? `<div class="notice info">${plural(missing, 'selected Candidate')} no longer exist in this browser and ${missing === 1 ? 'was' : 'were'} left out.</div>` : ''}
-      ${recipients.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>Name</th><th>Mail ID</th><th>Course</th><th>Passing Out Year</th><th>College</th></tr></thead><tbody>${
-        recipients.slice(0, PREVIEW_ROWS).map(c => `<tr><td data-l="Name">${esc(c.name)}</td><td data-l="Mail ID">${esc(c.email)}</td><td data-l="Course">${esc(c.course)}</td>
-          <td data-l="Passing Out Year">${esc(c.passing_year)}</td><td data-l="College">${c.college ? esc(c.college) : '<span class="muted">–</span>'}</td></tr>`).join('')}
-      </tbody></table></div>${recipients.length > PREVIEW_ROWS ? `<p class="muted small">Showing the first ${PREVIEW_ROWS} of ${fmtN(recipients.length)}.</p>` : ''}` : ''}`;
+    const s = renderText(c.subject, r, c.fallbacks), b = renderHtml(c.bodyHtml, r, c.fallbacks, { mark: marks });
+    $('#pvTo').textContent = `${r.name} <${r.email}>`;
+    $('#pvSubject').textContent = s.text.trim() || '(no subject)';
+    $('#pvFrame').srcdoc = previewDoc(htmlToText(c.bodyHtml) ? b.html : '<p class="empty">The email body is empty.</p>');
+    const missing = [...new Set([...s.missing, ...b.missing])], bad = [...new Set([...s.unsupported, ...b.unsupported])];
+    const notes = [];
+    if (missing.length) notes.push(`${r.name} has no ${missing.join(', ')}${missing.every(t => c.fallbacks?.[t]) ? ': the fallback text is shown' : ''}.`);
+    if (bad.length) notes.push(`Not supported: ${bad.join(', ')}.`);
+    $('#pvNote').textContent = notes.join(' ');
   }
-  return { render };
+  // Fit the preview frame to its content; re-measure when the width changes (text re-wraps).
+  function fitFrame() {
+    const f = $('#pvFrame');
+    try {
+      const doc = f.contentDocument;
+      if (!doc?.body) return;
+      f.style.height = '0px';
+      f.style.height = Math.max(260, doc.documentElement.scrollHeight) + 'px';
+    } catch { /* not readable */ }
+  }
+  $('#pvFrame').addEventListener('load', fitFrame);
+  let fitTimer;
+  window.addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(fitFrame, 100); });
+  $('#pvPrev').addEventListener('click', () => { S.pv--; renderPreview(); if (S.tab === 'recipients') renderRecipients(); });
+  $('#pvNext').addEventListener('click', () => { S.pv++; renderPreview(); if (S.tab === 'recipients') renderRecipients(); });
+  $('#pvMarks').addEventListener('change', renderPreview);
+
+  /* ================= header, tabs, lock ================= */
+  function renderSubjectCount() {
+    const n = subject.value.trim().length;
+    $('#subjCount').textContent = `${n} / ${LIMITS.subject}`;
+    $('#subjCount').className = n > LIMITS.subject ? 'tag r' : n > LIMITS.subjectLong ? 'tag a' : 'muted';
+  }
+  function renderHeader() {
+    const c = S.c;
+    $('#recipientCount').textContent = fmtN(c.recipients.length);
+    $('#tabRc').textContent = fmtN(c.recipients.length);
+    const st = $('#cStatus');
+    st.textContent = c.status;
+    st.className = `status ${c.status.toLowerCase()}`;
+  }
+  function setLock() {
+    const locked = isLocked(S.c);
+    name.readOnly = subject.readOnly = fb.readOnly = locked;
+    body.contentEditable = locked ? 'false' : 'true';
+    body.classList.toggle('locked', locked);
+    $$('.etools button, .varbtn').forEach(b => { b.disabled = locked; });
+    $('#lockbar').hidden = !locked;
+    $('#saveDraft').hidden = locked;
+  }
+  $('.tabs').addEventListener('click', e => {
+    const b = e.target.closest('[data-tab]');
+    if (!b) return;
+    S.tab = b.dataset.tab;
+    $$('.tabs [data-tab]').forEach(x => x.setAttribute('aria-selected', String(x === b)));
+    $$('.tabpanel').forEach(p => { p.hidden = p.dataset.panel !== S.tab; });
+    if (S.tab === 'review') renderReview();
+  });
+  function renderAll() {
+    renderHeader(); renderSubjectCount(); renderTemplates(); renderRecipients(); renderReview(); renderPreview(); setLock();
+  }
+
+  return { render, flush };
 }

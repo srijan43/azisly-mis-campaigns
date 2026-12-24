@@ -31,6 +31,20 @@ If Playwright says its browser is missing, run `npx playwright install chromium`
 
 Candidates are saved in this browser's LocalStorage. The same Mail ID or phone is never stored twice. **Clear all Candidates from this browser** removes them.
 
+## Using it (Phase 3)
+
+1. **Create Campaign** on Audience opens a new Draft campaign in the **Campaign builder**, with a snapshot of the selected recipients.
+2. **Content**:
+   - Name the campaign, and start from one of three starter templates (Programme introduction, Career opportunity, Programme invitation), or write your own.
+   - Edit the subject and the rich-text body. Click a variable (`{{Name}}`, `{{Course}}`, `{{Passing Year}}`, `{{College}}`) to insert it at the cursor.
+   - Set the text shown when a Candidate has no College.
+3. **Live preview** (right): the personalised subject and body for each recipient. Use ‹ › to move between recipients. Highlights show merged values, fallback text, empty values and unsupported variables.
+4. **Recipients**: shows the count, the Audience filters used and a breakdown by Course and year. Search, preview or remove recipients, and restore the ones you removed.
+5. **Review**: campaign details and a validation checklist. **Mark as Ready** is enabled only when there are no errors, and it locks the campaign. **Back to Draft** unlocks it.
+6. Drafts save automatically, and with **Save draft**. They are restored after a reload. The **‹ Campaigns** list opens, edits or deletes saved campaigns.
+
+Nothing is sent and nothing is exported yet. The Mergo handoff is Phase 4.
+
 `src/domain/mis-rules.js` is an unchanged copy of `azisly-mis/frontend/src/rules.js`, and a test checks that the two files match. To pick up changes from the MIS, copy the file again. Never edit the copy.
 
 ## Docs

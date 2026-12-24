@@ -14,3 +14,27 @@ export function toast(msg, kind = '') {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
 }
+
+/** A confirm dialog that returns a Promise<boolean>. Uses the #askDlg element in index.html. */
+export function ask(title, text, okLabel = 'OK', { danger = false } = {}) {
+  const dlg = $('#askDlg');
+  $('#askTitle').textContent = title;
+  $('#askText').textContent = text;
+  const yes = $('#askYes'), no = $('#askNo');
+  yes.textContent = okLabel;
+  yes.className = `btn ${danger ? 'red' : 'primary'}`;
+  return new Promise(resolve => {
+    const done = v => { yes.onclick = no.onclick = dlg.oncancel = null; if (dlg.open) dlg.close(); resolve(v); };
+    yes.onclick = () => done(true);
+    no.onclick = () => done(false);
+    dlg.oncancel = e => { e.preventDefault(); done(false); };
+    dlg.showModal();
+    yes.focus();
+  });
+}
+
+export const fmtTime = iso => {
+  if (!iso) return '–';
+  const d = new Date(iso);
+  return d.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+};

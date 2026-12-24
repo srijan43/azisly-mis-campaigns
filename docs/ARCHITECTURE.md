@@ -46,13 +46,15 @@ azisly-mis-campaigns/
       importer.js         sheet rows to Candidates: MIS cleaning, duplicates, summary (Phase 2)
       audience.js         filter (OR within, AND across), search, paging,
                           select-all-filtered, de-duplication      (Phase 2)
-      personalise.js      variables, render, unresolved-tag check  (Phase 3)
-      campaign.js         campaign model and status rules          (Phase 3, 5)
+      sanitize.js         allowlist HTML sanitiser for the email body (Phase 3)
+      personalise.js      Mergo merge tags: render, unsupported/split tag checks (Phase 3)
+      templates.js        three starter templates                  (Phase 3)
+      campaign.js         campaign model, snapshot, checklist, status rules (Phase 3, 5)
     services/
       candidates/index.js       fixture source                     (Phase 1)
       candidates/local.js       LocalStorage store, unique Mail ID and phone (Phase 2)
       handoff.js                Audience to Builder selection handoff (Phase 2)
-      campaigns/local.js        drafts and history in localStorage (Phase 3)
+      campaigns/local.js        campaign store: list, get, save, remove (Phase 3)
       suppression/local.js      opt-out list                       (Phase 4)
       mergo/adapter.js          recipient sheet build, results parse (Phase 4)
       excel.js                  SheetJS read and write helpers     (Phase 2)
@@ -67,24 +69,32 @@ azisly-mis-campaigns/
 
 **Candidate**: the same columns as `public.candidates` in the MIS: `id, name, phone, email, course, passing_year, linkedin, facebook, college, created_at`. The 14 courses match `public.course_rules`. Checked by `candidateProblems()` in `src/domain/candidate.js`.
 
-**Campaign** (Phase 3):
+**Campaign** (Phase 3; `src/domain/campaign.js`):
 ```
-{ id, name, subject, body,
-  audience: { courses[], years[], q, selectedIds[] | allFiltered, excludedIds[] },
-  recipients: [{ candidateId, email, name, course, passing_year, college }],  // frozen at Ready
-  status: 'Draft' | 'Ready' | 'Exported',
-  exports: [{ at, file, rows, kind: 'live' | 'test' }],
-  results: { importedAt, file, rows: [{ email, mergeStatus, mergeDate }] } | null,
-  createdAt, updatedAt }
+{ id, name, subject, bodyHtml,            // bodyHtml is always sanitised (src/domain/sanitize.js)
+  templateId,                             // starter template it was loaded from, or null
+  fallbacks: { College: 'your college' }, // text used when an optional value is empty
+  recipients: [{ candidateId, name, email, phone, course, passing_year, college }],  // snapshot
+  removed: [ ...same shape ],             // removed recipients, can be restored
+  audience: { filters: { courses, years, q }, selected },  // Audience filters when created
+  status: 'Draft' | 'Ready',              // Phase 4 adds 'Exported'
+  createdAt, updatedAt, readyAt }
 ```
-Status changes: Draft, then Ready (after recipient review and confirmation), then Exported (after the sheet is downloaded). Delivery results are only the "Merge status" values imported from Mergo's sheet, shown exactly as written.
+- Recipients are a **snapshot** taken when the campaign is created from Audience. Later changes to Candidates, including clearing them, never change a saved campaign.
+- Draft → Ready only when the checklist (`validateCampaign`) has no errors. Ready locks content and recipients; Back to Draft unlocks them.
+- Personalisation (`src/domain/personalise.js`) supports exactly `{{Name}}`, `{{Course}}`, `{{Passing Year}}`, `{{College}}`, case- and space-sensitive like Mergo. Values are HTML-escaped when merged into the body.
+- Delivery results (Phase 5) will be only the "Merge status" values imported from Mergo's sheet, shown exactly as written.
+
+**Security of the email body**
+- `sanitizeHtml` rebuilds the HTML with an allowlist: p, br, b, strong, i, em, u, ul, ol, li, and a with an http, https or mailto link. Everything else is removed, including every other attribute. It runs on every edit, paste, load and save.
+- The live preview renders in an `<iframe sandbox="allow-same-origin">` (scripts blocked) with a CSP that blocks all external loads.
 
 ## Future Supabase integration
 
 The MIS already has `candidates`, row-level security that only lets admins in, and Supabase Auth. To integrate:
 
 1. **Candidates:** add `services/candidates/supabase.js` with `listAll(filters)`. It uses the same queries as the MIS Candidates page (`course in (…)`, `passing_year in (…)`, an `ilike` search, paging) and the `candidate_facets()` RPC. Selecting all filtered Candidates sends the filter to the server instead of downloading every id.
-2. **Campaigns:** new tables, all with `is_admin()` RLS policies like the existing ones:
+2. **Campaigns:** add `services/campaigns/supabase.js` with the same `list / get / save / remove` interface as `campaigns/local.js`, backed by new tables, all with `is_admin()` RLS policies like the existing ones:
    - `campaigns (id, name, subject, body, audience jsonb, status, created_by, created_at, updated_at)`
    - `campaign_recipients (campaign_id, candidate_id → candidates.id, email, merge_status, merge_date, primary key (campaign_id, candidate_id))`. The primary key prevents duplicate recipients in the database too.
    - `campaign_exports (id, campaign_id, kind, rows, file_path, created_at)`

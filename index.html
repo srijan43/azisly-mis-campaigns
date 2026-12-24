@@ -95,10 +95,152 @@
     </section>
 
     <section class="page" data-view="builder" hidden>
-      <div class="card">
-        <h2>Campaign builder</h2>
-        <div id="handoff"></div>
-        <p class="next">Phase 3: campaign name, subject, body, personalisation variables, preview, drafts and recipient review.</p>
+      <!-- Campaign list -->
+      <div class="card" id="bList">
+        <div class="row between wrap">
+          <div>
+            <h2>Campaigns</h2>
+            <p class="sub">Drafts and Ready campaigns saved in this browser. To start a new one, select Candidates on <a href="#audience">Audience</a> and click <b>Create Campaign</b>.</p>
+          </div>
+          <a class="btn primary" href="#audience">Select recipients</a>
+        </div>
+        <div class="scroll" style="margin-top:16px"><table class="tbl" id="campTable"></table></div>
+        <div class="empty" id="campEmpty" hidden><p><b>No campaigns yet.</b> Select Candidates on Audience and click Create Campaign.</p></div>
+      </div>
+
+      <!-- Campaign editor -->
+      <div id="bEdit" hidden>
+        <div class="cbar card">
+          <a class="back" href="#builder" aria-label="All campaigns">‹ Campaigns</a>
+          <input class="cname" id="cName" maxlength="120" placeholder="Name this campaign" aria-label="Campaign name" autocomplete="off">
+          <span class="status" id="cStatus">Draft</span>
+          <span class="saved muted small" id="cSaved" aria-live="polite"></span>
+          <div class="cbar-actions">
+            <span class="rc"><b id="recipientCount">0</b> recipients</span>
+            <button class="btn outline" id="saveDraft" type="button">Save draft</button>
+          </div>
+        </div>
+        <div class="notice info lockbar" id="lockbar" hidden>
+          <span><b>Ready.</b> This campaign is locked for the Mergo handoff (Phase 4). Move it back to Draft to make changes.</span>
+          <button class="btn outline" id="toDraft" type="button">Back to Draft</button>
+        </div>
+
+        <div class="cgrid">
+          <div class="ccol">
+            <div class="tabs" role="tablist" aria-label="Campaign sections">
+              <button role="tab" data-tab="content" aria-selected="true" type="button">Content</button>
+              <button role="tab" data-tab="recipients" aria-selected="false" type="button">Recipients <span class="pill" id="tabRc">0</span></button>
+              <button role="tab" data-tab="review" aria-selected="false" type="button">Review <span class="pill" id="tabIssues"></span></button>
+            </div>
+
+            <!-- Content -->
+            <div class="tabpanel" data-panel="content">
+              <div class="card">
+                <h3>Start from a template</h3>
+                <p class="sub small">Loads an editable copy of the subject and body. The template itself never changes.</p>
+                <div class="tpls" id="tpls"></div>
+              </div>
+
+              <div class="card">
+                <label class="lbl" for="cSubject">Subject</label>
+                <input class="field" id="cSubject" maxlength="200" placeholder="e.g. {{Name}}, an opportunity for {{Course}} students" autocomplete="off">
+                <div class="row between wrap small subj-meta"><span class="muted">Personalise with a variable below. It goes where your cursor is.</span><span class="muted" id="subjCount">0 / 150</span></div>
+
+                <label class="lbl" style="margin-top:18px">Email body</label>
+                <div class="editor">
+                  <div class="etools" role="toolbar" aria-label="Formatting">
+                    <button type="button" data-cmd="bold" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button>
+                    <button type="button" data-cmd="italic" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button>
+                    <button type="button" data-cmd="underline" title="Underline (Ctrl+U)" aria-label="Underline"><u>U</u></button>
+                    <span class="sep"></span>
+                    <button type="button" data-cmd="insertUnorderedList" title="Bulleted list" aria-label="Bulleted list">••</button>
+                    <button type="button" data-cmd="insertOrderedList" title="Numbered list" aria-label="Numbered list">1.</button>
+                    <span class="sep"></span>
+                    <button type="button" data-cmd="link" title="Add link" aria-label="Add link">Link</button>
+                    <button type="button" data-cmd="unlink" title="Remove link" aria-label="Remove link">Unlink</button>
+                    <button type="button" data-cmd="removeFormat" title="Clear formatting" aria-label="Clear formatting">Clear</button>
+                    <span class="sep"></span>
+                    <button type="button" data-cmd="undo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+                    <button type="button" data-cmd="redo" title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
+                  </div>
+                  <div class="ebody" id="cBody" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Email body" spellcheck="true" data-placeholder="Write your email, or start from a template above."></div>
+                </div>
+                <div class="vars">
+                  <span class="muted small">Insert variable</span>
+                  <div class="varbtns" id="varBtns"></div>
+                </div>
+                <div class="fallback">
+                  <label class="lbl small" for="fbCollege">If a Candidate has no College, show</label>
+                  <input class="field" id="fbCollege" maxlength="60" placeholder="leave empty to show nothing" autocomplete="off">
+                </div>
+              </div>
+            </div>
+
+            <!-- Recipients -->
+            <div class="tabpanel" data-panel="recipients" hidden>
+              <div class="card">
+                <div class="row between wrap">
+                  <div>
+                    <h3><span id="rcCount">0</span> recipients</h3>
+                    <p class="sub small" id="rcFilters"></p>
+                  </div>
+                  <a class="btn outline" href="#audience">Change selection on Audience</a>
+                </div>
+                <div class="chips" id="rcBreakdown"></div>
+                <div class="row wrap gap8" style="margin:14px 0 10px">
+                  <input class="search" id="rcSearch" type="search" placeholder="Search recipients" aria-label="Search recipients">
+                  <span class="small" id="rcRemoved"></span>
+                </div>
+                <div class="scroll"><table class="tbl" id="rcTable"></table></div>
+                <div class="empty" id="rcEmpty" hidden></div>
+                <div class="pager" id="rcPager"></div>
+                <p class="muted small">Recipients are a snapshot taken when the campaign was created. Later changes on Audience don't change this list.</p>
+              </div>
+            </div>
+
+            <!-- Review -->
+            <div class="tabpanel" data-panel="review" hidden>
+              <div class="card">
+                <h3>Campaign details</h3>
+                <dl class="details" id="rvDetails"></dl>
+              </div>
+              <div class="card">
+                <div class="row between wrap">
+                  <h3>Checklist</h3>
+                  <span class="small" id="rvSummary"></span>
+                </div>
+                <ul class="checklist" id="rvList"></ul>
+                <div class="row end wrap gap8" style="margin-top:16px">
+                  <button class="btn primary big" id="markReady" type="button">Mark as Ready</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live preview -->
+          <aside class="pcol" aria-label="Personalised preview">
+            <div class="pcard">
+              <div class="phead">
+                <span class="ptitle">Live preview</span>
+                <div class="pnav">
+                  <button class="icon" id="pvPrev" type="button" aria-label="Previous recipient">‹</button>
+                  <span id="pvPos">0 of 0</span>
+                  <button class="icon" id="pvNext" type="button" aria-label="Next recipient">›</button>
+                </div>
+              </div>
+              <div class="pmeta">
+                <div><span>From</span><b>Your Gmail account, sent through Mergo</b></div>
+                <div><span>To</span><b id="pvTo">–</b></div>
+                <div><span>Subject</span><b id="pvSubject">–</b></div>
+              </div>
+              <iframe id="pvFrame" title="Personalised email preview" sandbox="allow-same-origin"></iframe>
+              <div class="pfoot">
+                <label class="small"><input type="checkbox" id="pvMarks" checked> Highlight personalisation</label>
+                <span class="small muted" id="pvNote"></span>
+              </div>
+            </div>
+          </aside>
+        </div>
       </div>
     </section>
 
@@ -115,6 +257,20 @@
   <h2>Clear all Candidates?</h2>
   <p>This deletes every Candidate saved in this browser by this prototype. The official Azisly MIS is not affected. This can't be undone.</p>
   <div class="row end gap8"><button class="btn outline" id="dlgNo" type="button">Cancel</button><button class="btn red" id="dlgYes" type="button">Clear all Candidates</button></div>
+</dialog>
+<dialog id="askDlg">
+  <h2 id="askTitle"></h2>
+  <p id="askText"></p>
+  <div class="row end gap8"><button class="btn outline" id="askNo" type="button">Cancel</button><button class="btn primary" id="askYes" type="button">OK</button></div>
+</dialog>
+<dialog id="linkDlg">
+  <form method="dialog" id="linkForm">
+    <h2>Add link</h2>
+    <label class="lbl" for="linkUrl">Web address</label>
+    <input class="field" id="linkUrl" placeholder="https://" autocomplete="off">
+    <p class="ferr small" id="linkErr"></p>
+    <div class="row end gap8"><button class="btn outline" value="cancel" type="button" id="linkNo">Cancel</button><button class="btn primary" value="ok" id="linkYes">Add link</button></div>
+  </form>
 </dialog>
 <div class="toast" id="toast" role="status" hidden></div>
 <script type="module" src="/src/main.js"></script>

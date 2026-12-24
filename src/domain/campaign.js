@@ -1,0 +1,148 @@
+/* Campaign model, recipient snapshots, validation checklist and status rules. Pure: no DOM.
+
+   Status flow in Phase 3:  Draft -> Ready (checklist has no errors) -> back to Draft (to edit).
+   Phase 4 adds Exported. A Ready campaign is locked: content and recipients can't change. */
+import { sanitizeHtml } from './sanitize.js';
+import { VARIABLES, analyseContent, normaliseTags, token, valueFor } from './personalise.js';
+import { resolveRecipients } from './audience.js';
+
+export const STATUS = { DRAFT: 'Draft', READY: 'Ready' };
+export const DEFAULT_FALLBACKS = { College: 'your college' };
+export const LIMITS = { name: 120, subject: 150, subjectLong: 90, bodyHtml: 100000 };
+
+const EMAIL_RX = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/;
+
+/** The fields of a Candidate kept in a campaign. Copied at creation, so later edits to Candidates don't change it. */
+export function snapshotRecipient(c) {
+  return { candidateId: c.id ?? c.candidateId, name: c.name ?? '', email: String(c.email ?? '').trim().toLowerCase(),
+    phone: String(c.phone ?? ''), course: c.course ?? '', passing_year: c.passing_year ?? '', college: c.college ?? '' };
+}
+
+/** A new Draft campaign. candidates: the selected Candidate records (duplicates are dropped). */
+export function createCampaign({ id, now, candidates = [], filters = null }) {
+  const withIds = candidates.map(c => ({ ...c, id: c.id ?? c.candidateId }));
+  const { recipients } = resolveRecipients(withIds, withIds.map(c => c.id));
+  return {
+    id, name: '', subject: '', bodyHtml: '', templateId: null,
+    fallbacks: { ...DEFAULT_FALLBACKS },
+    recipients: recipients.map(snapshotRecipient),
+    removed: [],
+    audience: { filters: filters ? { courses: [...(filters.courses || [])], years: [...(filters.years || [])], q: filters.q || '' } : null, selected: recipients.length },
+    status: STATUS.DRAFT,
+    createdAt: now, updatedAt: now, readyAt: null,
+  };
+}
+
+export const isLocked = c => c.status !== STATUS.DRAFT;
+function editable(c) { if (isLocked(c)) throw new Error(`This campaign is ${c.status}. Move it back to Draft to edit it.`); }
+
+/** Changes name, subject, body, fallbacks or templateId. The body is always sanitised. */
+export function updateCampaign(c, patch, now) {
+  editable(c);
+  const next = { ...c, updatedAt: now };
+  if ('name' in patch) next.name = String(patch.name ?? '').slice(0, LIMITS.name);
+  if ('subject' in patch) next.subject = String(patch.subject ?? '').replace(/[\r\n]+/g, ' ');
+  if ('bodyHtml' in patch) next.bodyHtml = normaliseTags(sanitizeHtml(patch.bodyHtml));
+  if ('fallbacks' in patch) next.fallbacks = { ...c.fallbacks, ...patch.fallbacks };
+  if ('templateId' in patch) next.templateId = patch.templateId;
+  return next;
+}
+
+/** Copies a starter template into the campaign. The template object is not changed. */
+export const applyTemplate = (c, t, now) => updateCampaign(c, { subject: t.subject, bodyHtml: t.bodyHtml, templateId: t.id }, now);
+
+export function removeRecipient(c, candidateId, now) {
+  editable(c);
+  const r = c.recipients.find(x => x.candidateId === candidateId);
+  if (!r) return c;
+  return { ...c, recipients: c.recipients.filter(x => x !== r), removed: [...c.removed, r], updatedAt: now };
+}
+
+/** Puts removed recipients back, skipping any whose Mail ID or phone is already a recipient. */
+export function restoreRecipients(c, now) {
+  editable(c);
+  const emails = new Set(c.recipients.map(r => r.email)), phones = new Set(c.recipients.map(r => r.phone));
+  const back = [];
+  for (const r of c.removed) {
+    if (emails.has(r.email) || (r.phone && phones.has(r.phone))) continue;
+    emails.add(r.email); phones.add(r.phone); back.push(r);
+  }
+  return { ...c, recipients: [...c.recipients, ...back], removed: [], updatedAt: now };
+}
+
+/**
+ * The review checklist. Each item: { id, label, level: 'ok' | 'warn' | 'error', detail }.
+ * Errors block "Ready"; warnings don't.
+ */
+export function validateCampaign(c) {
+  const items = [];
+  const add = (id, label, level, detail = '') => items.push({ id, label, level, detail });
+  const a = analyseContent({ subject: c.subject, bodyHtml: c.bodyHtml });
+
+  const name = String(c.name ?? '').trim();
+  add('name', 'Campaign name', !name ? 'error' : 'ok', !name ? 'Give the campaign a name.' : name);
+
+  const subj = String(c.subject ?? '').trim();
+  add('subject', 'Email subject',
+    !subj ? 'error' : subj.length > LIMITS.subject ? 'error' : subj.length > LIMITS.subjectLong ? 'warn' : 'ok',
+    !subj ? 'Write a subject.' : subj.length > LIMITS.subject ? `Shorten it to ${LIMITS.subject} characters or fewer (now ${subj.length}).`
+      : subj.length > LIMITS.subjectLong ? `${subj.length} characters: long subjects may be cut off in inboxes.` : `${subj.length} characters`);
+
+  add('body', 'Email body',
+    !a.bodyText ? 'error' : String(c.bodyHtml).length > LIMITS.bodyHtml ? 'error' : 'ok',
+    !a.bodyText ? 'Write the email body, or start from a template.' : String(c.bodyHtml).length > LIMITS.bodyHtml ? 'The body is too long.' : `${a.bodyText.split(/\s+/).length} words`);
+
+  const n = c.recipients.length;
+  add('recipients', 'Recipients', n ? 'ok' : 'error', n ? `${n} Candidate${n === 1 ? '' : 's'}` : 'There are no recipients. Select Candidates on Audience.');
+
+  const emails = new Set(), phones = new Set();
+  let dups = 0, badMail = 0;
+  for (const r of c.recipients) {
+    if (emails.has(r.email) || (r.phone && phones.has(r.phone))) dups++;
+    emails.add(r.email); if (r.phone) phones.add(r.phone);
+    if (!EMAIL_RX.test(r.email) || r.email !== r.email.toLowerCase()) badMail++;
+  }
+  add('duplicates', 'No duplicate recipients', dups ? 'error' : 'ok', dups ? `${dups} duplicate Mail ID or phone` : 'Every Mail ID and phone is unique');
+  add('mailids', 'Valid Mail IDs', badMail ? 'error' : 'ok', badMail ? `${badMail} recipient${badMail === 1 ? ' has' : 's have'} an invalid Mail ID` : 'All Mail IDs are valid');
+
+  add('variables', 'Only supported variables', a.unsupported.length ? 'error' : 'ok',
+    a.unsupported.length ? a.unsupported.map(u => `${u.raw} is not supported${u.suggestion ? ` (did you mean ${token(u.suggestion)}?)` : ''}`).join('; ')
+      : `Supported: ${VARIABLES.map(v => token(v.tag)).join(', ')}`);
+
+  const broken = [...a.syntax, ...a.split.map(t => `${token(t)} has formatting inside it. Remove the bold, italic or link from the variable`)];
+  add('syntax', 'Variables are typed correctly', broken.length ? 'error' : 'ok', broken.length ? broken.join('; ') : 'No broken braces or split variables');
+
+  const missingRequired = [];
+  for (const v of VARIABLES.filter(v => v.required && a.used.has(v.tag))) {
+    const k = c.recipients.filter(r => valueFor(r, v.tag).missing).length;
+    if (k) missingRequired.push(`${k} recipient${k === 1 ? ' has' : 's have'} no ${v.tag}`);
+  }
+  add('required', 'Every recipient has the values used', missingRequired.length ? 'error' : 'ok', missingRequired.length ? missingRequired.join('; ') : 'Name, Course and Passing Year are filled in');
+
+  for (const v of VARIABLES.filter(v => !v.required)) {
+    if (!a.used.has(v.tag)) continue;
+    const k = c.recipients.filter(r => valueFor(r, v.tag).missing).length;
+    const fb = String(c.fallbacks?.[v.tag] ?? '').trim();
+    add(`optional-${v.tag}`, `Missing ${v.tag} values`, !k ? 'ok' : fb ? 'ok' : 'warn',
+      !k ? `Every recipient has a ${v.tag}` : fb ? `${k} recipient${k === 1 ? '' : 's'} will see "${fb}"` : `${k} recipient${k === 1 ? ' has' : 's have'} no ${v.tag}; it will be left blank. Add a fallback text.`);
+  }
+
+  add('personalised', 'Personalised', a.used.size ? 'ok' : 'warn', a.used.size ? `Uses ${[...a.used].map(token).join(', ')}` : 'No variables used: every recipient gets the same email.');
+
+  const errors = items.filter(i => i.level === 'error').length, warnings = items.filter(i => i.level === 'warn').length;
+  return { items, errors, warnings, ready: errors === 0 };
+}
+
+export function markReady(c, now) {
+  if (c.status !== STATUS.DRAFT) throw new Error(`Only a Draft can be marked Ready (this one is ${c.status}).`);
+  const v = validateCampaign(c);
+  if (!v.ready) throw new Error(`Fix ${v.errors} checklist error${v.errors === 1 ? '' : 's'} first.`);
+  return { ...c, status: STATUS.READY, readyAt: now, updatedAt: now };
+}
+
+export function backToDraft(c, now) {
+  if (c.status !== STATUS.READY) throw new Error(`Only a Ready campaign can go back to Draft (this one is ${c.status}).`);
+  return { ...c, status: STATUS.DRAFT, readyAt: null, updatedAt: now };
+}
+
+export const displayName = c => String(c.name ?? '').trim() || 'Untitled campaign';
