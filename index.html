@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Azisly MIS · Campaigns</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Funnel+Display:wght@500;600;700&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/src/styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">Azisly<span>.ai</span><small>MIS · Campaigns</small></div>
+    <nav aria-label="Main">
+      <a href="#audience" data-page="audience">Audience</a>
+      <a href="#builder" data-page="builder">Campaign builder</a>
+      <a href="#history" data-page="history">Campaign history</a>
+    </nav>
+    <p class="side-note">Prototype. Separate from the official Azisly MIS.</p>
+  </aside>
+
+  <main class="work">
+    <header class="top">
+      <h1 id="pageTitle">Audience</h1>
+      <span class="badge" title="All Candidates are fictional and use example.com addresses">Prototype · fictional Candidate data</span>
+    </header>
+
+    <section class="page" data-view="audience">
+      <div class="card">
+        <h2>Candidates</h2>
+        <p class="sub" id="sourceInfo">Loading Candidates…</p>
+        <p class="next">Phase 2: import cleaned MIS Excel files, Course and Passing Year filters, search, pagination and recipient selection.</p>
+      </div>
+    </section>
+
+    <section class="page" data-view="builder" hidden>
+      <div class="card">
+        <h2>Campaign builder</h2>
+        <p class="next">Phase 3: campaign name, subject, body, personalisation variables, preview, drafts and recipient review.</p>
+      </div>
+    </section>
+
+    <section class="page" data-view="history" hidden>
+      <div class="card">
+        <h2>Campaign history</h2>
+        <p class="next">Phase 5: campaigns with Draft, Ready and Exported statuses, and results imported from Mergo.</p>
+      </div>
+    </section>
+  </main>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

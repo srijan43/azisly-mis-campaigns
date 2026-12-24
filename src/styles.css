@@ -1,0 +1,51 @@
+/* Azisly MIS Campaigns: corporate-first. Navy sidebar, light working area. */
+:root {
+  --navy: #0F2A4A;
+  --navy-2: #173A63;
+  --navy-ink: #C9D6E5;
+  --page: #EEF2F6;        /* page background */
+  --card: #F9FAFB;        /* cards */
+  --row: #F1F4F7;         /* row and hover surfaces */
+  --line: #DCE3EA;
+  --ink: #142233;
+  --ink-2: #4A5A6C;
+  --accent: #E8694A;      /* coral: main action and current page, as in the MIS */
+  --radius: 12px;
+  --font: 'Geist', system-ui, sans-serif;
+  --display: 'Funnel Display', var(--font);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 15px/1.5 var(--font); color: var(--ink); background: var(--page); }
+
+.app { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+
+.side { background: var(--navy); color: var(--navy-ink); padding: 24px 16px; display: flex; flex-direction: column; gap: 28px; }
+.brand { font: 700 22px var(--display); color: #fff; padding: 0 10px; }
+.brand span { color: var(--accent); }
+.brand small { display: block; font: 500 12px var(--font); color: var(--navy-ink); letter-spacing: .04em; text-transform: uppercase; margin-top: 2px; }
+.side nav { display: flex; flex-direction: column; gap: 4px; }
+.side nav a { color: var(--navy-ink); text-decoration: none; padding: 10px 12px; border-radius: 8px; border-left: 3px solid transparent; }
+.side nav a:hover { background: var(--navy-2); color: #fff; }
+.side nav a[aria-current] { background: var(--navy-2); color: #fff; border-left-color: var(--accent); }
+.side-note { margin-top: auto; font-size: 12px; padding: 0 10px; opacity: .75; }
+
+.work { padding: 28px 32px; min-width: 0; }
+.top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 22px; }
+.top h1 { font: 600 26px var(--display); margin: 0; }
+.badge { font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: 999px; background: #FFF4D6; color: #6B5200; border: 1px solid #F0DC9A; }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px 24px; box-shadow: 0 1px 2px rgba(15, 42, 74, .05); }
+.card h2 { font: 600 18px var(--display); margin: 0 0 6px; }
+.sub { color: var(--ink-2); margin: 0; }
+.next { margin: 14px 0 0; padding: 10px 12px; background: var(--row); border-radius: 8px; color: var(--ink-2); font-size: 14px; }
+
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .side { padding: 14px 16px; gap: 12px; min-width: 0; }
+  .side nav { flex-direction: row; overflow-x: auto; }
+  .side nav a { border-left: 0; border-bottom: 3px solid transparent; white-space: nowrap; }
+  .side nav a[aria-current] { border-bottom-color: var(--accent); }
+  .side-note { display: none; }
+  .work { padding: 18px 16px; }
+}
