@@ -4,12 +4,14 @@
 import { $, $$ } from './views/ui.js';
 import { createLocalCandidateStore } from './services/candidates/local.js';
 import { createLocalCampaignStore } from './services/campaigns/local.js';
+import { createLocalOptOutStore } from './services/optouts/local.js';
 import { mountAudience } from './views/audience.js';
 import { mountBuilder } from './views/builder.js';
 
 const PAGES = { audience: 'Audience', builder: 'Campaign builder', history: 'Campaign history' };
 const store = createLocalCandidateStore(localStorage);
 const campaigns = createLocalCampaignStore(localStorage);
+const optouts = createLocalOptOutStore(localStorage);
 
 function navigate(hash, replace = false) {
   if (replace) location.replace(`#${hash}`);
@@ -17,7 +19,7 @@ function navigate(hash, replace = false) {
 }
 
 const audience = mountAudience({ store, storage: localStorage, onCreateCampaign: () => navigate('builder') });
-const builder = mountBuilder({ store, campaigns, storage: localStorage, navigate });
+const builder = mountBuilder({ store, campaigns, optouts, storage: localStorage, navigate });
 
 let current = null;
 function route() {

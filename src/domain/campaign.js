@@ -1,12 +1,14 @@
 /* Campaign model, recipient snapshots, validation checklist and status rules. Pure: no DOM.
 
-   Status flow in Phase 3:  Draft -> Ready (checklist has no errors) -> back to Draft (to edit).
-   Phase 4 adds Exported. A Ready campaign is locked: content and recipients can't change. */
+   Status flow:  Draft -> Ready (checklist has no errors) -> Exported (recipient sheet downloaded).
+   Ready can go back to Draft. Exported is final: its snapshot stays locked, because the file may
+   already be in Mergo. Exporting never means "sent": delivery only comes from Mergo's own
+   "Merge status" values, imported from its sheet and kept as written. */
 import { sanitizeHtml } from './sanitize.js';
 import { VARIABLES, analyseContent, normaliseTags, token, valueFor } from './personalise.js';
 import { resolveRecipients } from './audience.js';
 
-export const STATUS = { DRAFT: 'Draft', READY: 'Ready' };
+export const STATUS = { DRAFT: 'Draft', READY: 'Ready', EXPORTED: 'Exported' };
 export const DEFAULT_FALLBACKS = { College: 'your college' };
 export const LIMITS = { name: 120, subject: 150, subjectLong: 90, bodyHtml: 100000 };
 
@@ -29,7 +31,8 @@ export function createCampaign({ id, now, candidates = [], filters = null }) {
     removed: [],
     audience: { filters: filters ? { courses: [...(filters.courses || [])], years: [...(filters.years || [])], q: filters.q || '' } : null, selected: recipients.length },
     status: STATUS.DRAFT,
-    createdAt: now, updatedAt: now, readyAt: null,
+    exports: [],
+    createdAt: now, updatedAt: now, readyAt: null, exportedAt: null,
   };
 }
 
@@ -146,3 +149,30 @@ export function backToDraft(c, now) {
 }
 
 export const displayName = c => String(c.name ?? '').trim() || 'Untitled campaign';
+
+/* ---------------- Mergo export (Phase 4) ---------------- */
+
+export const canExport = c => c.status === STATUS.READY || c.status === STATUS.EXPORTED;
+export const liveExports = c => (c.exports || []).filter(e => e.kind === 'live');
+export const lastLiveExport = c => liveExports(c).at(-1) || null;
+
+/**
+ * Records a downloaded sheet. kind 'live' moves the campaign to Exported; kind 'test' (at most 3
+ * authorised addresses) leaves the status as it is. record: { id, kind, at, file, rows, excluded, neutralised, samples? }
+ */
+export function recordExport(c, record) {
+  if (!canExport(c)) throw new Error('Only a Ready campaign can be exported. Review it and mark it Ready first.');
+  if (!['live', 'test'].includes(record.kind)) throw new Error('Unknown export kind');
+  const next = { ...c, exports: [...(c.exports || []), { ...record, results: null }], updatedAt: record.at };
+  if (record.kind === 'live') {
+    next.status = STATUS.EXPORTED;
+    next.exportedAt = c.exportedAt || record.at;
+  }
+  return next;
+}
+
+/** Stores reconciled Mergo results on the export they belong to. The status is not changed. */
+export function attachResults(c, exportId, results) {
+  if (!(c.exports || []).some(e => e.id === exportId)) throw new Error('That export does not belong to this campaign.');
+  return { ...c, exports: c.exports.map(e => (e.id === exportId ? { ...e, results } : e)), updatedAt: results.importedAt };
+}

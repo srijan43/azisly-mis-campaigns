@@ -50,3 +50,34 @@ export function saveFile(filename, buffer, type = XLSX_TYPE) {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
+
+/**
+ * The Mergo recipient sheet. Every cell is written as TEXT (type "s"), so no value can become a
+ * formula or be reformatted (dates, thousands separators). rows use the given headers as keys.
+ */
+export function mergoBuffer(rows, headers, sheet = 'Recipients') {
+  const aoa = [headers, ...rows.map(r => headers.map(h => String(r[h] ?? '')))];
+  const ws = XLSX.utils.aoa_to_sheet(aoa, { cellDates: false });
+  for (const addr of Object.keys(ws)) if (addr[0] !== '!') { ws[addr].t = 's'; ws[addr].v = String(ws[addr].v); delete ws[addr].f; }
+  ws['!cols'] = headers.map(h => ({ wch: Math.min(45, Math.max(h.length + 2, ...rows.slice(0, 300).map(r => String(r[h] ?? '').length + 2))) }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, sheet);
+  return XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+}
+
+/**
+ * Reads a Mergo result sheet as DISPLAYED text (so "Merge date" stays exactly as shown in Sheets).
+ * Picks the sheet whose header row has a "Merge status" column, else the first non-empty sheet.
+ * Returns { aoa, startRow } or { error }.
+ */
+export function readResultWorkbook(buffer) {
+  if (!buffer || !buffer.byteLength) return { error: 'This file is empty.' };
+  let wb;
+  try { wb = XLSX.read(buffer, { type: 'array', cellDates: false }); }
+  catch { return { error: 'This file could not be opened as an Excel workbook.' }; }
+  const sheets = wb.SheetNames.map(n => wb.Sheets[n]).filter(ws => ws && ws['!ref']);
+  const toAoa = ws => XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '', blankrows: true });
+  const pick = sheets.find(ws => toAoa(ws).slice(0, 5).some(r => r.some(v => String(v).trim().toLowerCase() === 'merge status'))) || sheets[0];
+  if (!pick) return { aoa: [], startRow: 0 };
+  return { aoa: toAoa(pick), startRow: XLSX.utils.decode_range(pick['!ref']).s.r };
+}

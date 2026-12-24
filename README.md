@@ -43,7 +43,22 @@ Candidates are saved in this browser's LocalStorage. The same Mail ID or phone i
 5. **Review**: campaign details and a validation checklist. **Mark as Ready** is enabled only when there are no errors, and it locks the campaign. **Back to Draft** unlocks it.
 6. Drafts save automatically, and with **Save draft**. They are restored after a reload. The **‹ Campaigns** list opens, edits or deletes saved campaigns.
 
-Nothing is sent and nothing is exported yet. The Mergo handoff is Phase 4.
+Nothing is sent from the app.
+
+## Using it (Phase 4: Mergo)
+
+Open a **Ready** campaign and go to the **Mergo** tab. A Draft shows only "Mark it Ready first".
+
+1. **Confirm recipients**: shows how many rows go into the sheet, who is left out and why (opted out, duplicate Mail ID or phone, invalid Mail ID), and checks every row against the preview. Tick the confirmation box.
+2. **Download the recipient spreadsheet**: an .xlsx with headers `Email, Name, Course, Passing Year, College`. The campaign becomes **Exported** and stays locked. Downloading again needs a second confirmation, because the same people would get the email twice. Every download is listed.
+3. **Open it in Google Sheets**: File → Import → Upload, then Replace spreadsheet.
+4. **Create the Gmail draft**: **Copy subject** and **Copy formatted body**, then paste them into a new Gmail draft. Keep the `{{…}}` variables as they are.
+5. **Run Mergo**: the steps use the exact labels from Mergo's help center.
+6. **Import Mergo's results**: download the sheet from Google Sheets as .xlsx and upload it. Results are matched by Mail ID. Merge status and Merge date are shown exactly as Mergo wrote them. Rows missing from the file, rows that are not in the export and duplicate rows are flagged. The campaign never becomes "Sent".
+
+**Send a test**: type up to 3 authorised addresses to download a separate test sheet. Each address gets one real recipient's version of the email. No Candidate address is included. Test addresses are saved only in this browser.
+
+**Opt-out list**: addresses on it are left out of every export, for every campaign.
 
 `src/domain/mis-rules.js` is an unchanged copy of `azisly-mis/frontend/src/rules.js`, and a test checks that the two files match. To pick up changes from the MIS, copy the file again. Never edit the copy.
 

@@ -10,6 +10,7 @@ import {
 import { TEMPLATES, templateById } from '../domain/templates.js';
 import { VARIABLES, token, renderText, renderHtml } from '../domain/personalise.js';
 import { sanitizeHtml, safeHref, htmlToText } from '../domain/sanitize.js';
+import { mountMergo } from './mergo.js';
 
 const REC_PAGE = 10;
 const now = () => new Date().toISOString();
@@ -27,9 +28,16 @@ const previewDoc = body => `<!DOCTYPE html><html><head><meta charset="utf-8">
   .empty{color:#8A97A6;font-style:italic}
 </style></head><body>${body}</body></html>`;
 
-export function mountBuilder({ store, campaigns, storage, navigate }) {
+export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
   const S = { c: null, tab: 'content', pv: 0, recPage: 0, recQ: '', lastField: 'body', range: null, dirty: false, saveTimer: null, pvTimer: null };
   const body = $('#cBody'), subject = $('#cSubject'), name = $('#cName'), fb = $('#fbCollege');
+  // The Mergo tab changes the campaign through commit(): save at once, then redraw everything.
+  const mergo = mountMergo({
+    getCampaign: () => S.c,
+    commit: async c => { S.c = c; S.dirty = true; await flush(); renderAll(); },
+    optouts, storage,
+    onOptOuts: set => { S.optOut = set; if (S.c) renderPreview(); },
+  });
 
   /* ================= routing ================= */
   async function render(param) {
@@ -334,6 +342,7 @@ export function mountBuilder({ store, campaigns, storage, navigate }) {
     const notes = [];
     if (missing.length) notes.push(`${r.name} has no ${missing.join(', ')}${missing.every(t => c.fallbacks?.[t]) ? ': the fallback text is shown' : ''}.`);
     if (bad.length) notes.push(`Not supported: ${bad.join(', ')}.`);
+    if (S.optOut?.has(String(r.email).trim().toLowerCase())) notes.push(`${r.name} is on the opt-out list and is left out of the Mergo spreadsheet.`);
     $('#pvNote').textContent = notes.join(' ');
   }
   // Fit the preview frame to its content; re-measure when the width changes (text re-wraps).
@@ -369,6 +378,11 @@ export function mountBuilder({ store, campaigns, storage, navigate }) {
   }
   function setLock() {
     const locked = isLocked(S.c);
+    const exported = S.c.status === STATUS.EXPORTED;
+    $('#lockText').innerHTML = exported
+      ? `<b>Exported ${esc(fmtTime(S.c.exportedAt))}.</b> The recipient spreadsheet may already be in Mergo, so this campaign stays locked. Exporting is not sending: delivery shows only in Mergo's results.`
+      : '<b>Ready.</b> This campaign is locked for the Mergo handoff. Move it back to Draft to make changes.';
+    $('#toDraft').hidden = exported;
     name.readOnly = subject.readOnly = fb.readOnly = locked;
     body.contentEditable = locked ? 'false' : 'true';
     body.classList.toggle('locked', locked);
@@ -376,6 +390,10 @@ export function mountBuilder({ store, campaigns, storage, navigate }) {
     $('#lockbar').hidden = !locked;
     $('#saveDraft').hidden = locked;
   }
+  $('#bEdit').addEventListener('click', e => {
+    const g = e.target.closest('[data-goto]');
+    if (g) $(`.tabs [data-tab="${g.dataset.goto}"]`).click();
+  });
   $('.tabs').addEventListener('click', e => {
     const b = e.target.closest('[data-tab]');
     if (!b) return;
@@ -386,6 +404,7 @@ export function mountBuilder({ store, campaigns, storage, navigate }) {
   });
   function renderAll() {
     renderHeader(); renderSubjectCount(); renderTemplates(); renderRecipients(); renderReview(); renderPreview(); setLock();
+    mergo.render();
   }
 
   return { render, flush };

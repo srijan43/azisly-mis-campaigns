@@ -14,8 +14,8 @@ src/domain/*                    pure rules: no DOM, no network, fully unit-teste
 src/services/*                  data in and out, behind small interfaces
    ├─ candidates/   where Candidates come from (fixture, Excel import, later Supabase)
    ├─ campaigns/    where campaigns are stored (localStorage now, later Supabase)
-   ├─ suppression/  opt-out list
-   └─ mergo/        Mergo adapter: build the recipient sheet, read the results sheet
+   ├─ optouts/      opt-out list (localStorage now, later Supabase)
+   └─ excel.js      SheetJS: read uploads, write the Mergo sheet, read Mergo's results
 ```
 
 Rules:
@@ -49,17 +49,18 @@ azisly-mis-campaigns/
       sanitize.js         allowlist HTML sanitiser for the email body (Phase 3)
       personalise.js      Mergo merge tags: render, unsupported/split tag checks (Phase 3)
       templates.js        three starter templates                  (Phase 3)
-      campaign.js         campaign model, snapshot, checklist, status rules (Phase 3, 5)
+      campaign.js         campaign model, snapshot, checklist, status rules, exports (Phase 3, 4)
+      mergo.js            Mergo sheet rows, exclusions, preview check, formula guard,
+                          test rows, result sheet parse and matching (Phase 4)
     services/
       candidates/index.js       fixture source                     (Phase 1)
       candidates/local.js       LocalStorage store, unique Mail ID and phone (Phase 2)
       handoff.js                Audience to Builder selection handoff (Phase 2)
       campaigns/local.js        campaign store: list, get, save, remove (Phase 3)
-      suppression/local.js      opt-out list                       (Phase 4)
-      mergo/adapter.js          recipient sheet build, results parse (Phase 4)
-      excel.js                  SheetJS read and write helpers     (Phase 2)
+      optouts/local.js          opt-out list                       (Phase 4)
+      excel.js                  SheetJS read and write helpers, Mergo sheet, result read (Phase 2, 4)
     views/
-      ui.js  audience.js  builder.js  review.js  history.js
+      ui.js  audience.js  builder.js  mergo.js  history.js
   tests/
     *.test.js             node --test unit tests
     e2e.mjs               Playwright browser tests                 (from Phase 2)
@@ -77,13 +78,18 @@ azisly-mis-campaigns/
   recipients: [{ candidateId, name, email, phone, course, passing_year, college }],  // snapshot
   removed: [ ...same shape ],             // removed recipients, can be restored
   audience: { filters: { courses, years, q }, selected },  // Audience filters when created
-  status: 'Draft' | 'Ready',              // Phase 4 adds 'Exported'
-  createdAt, updatedAt, readyAt }
+  status: 'Draft' | 'Ready' | 'Exported', // never 'Sent'
+  exports: [{ id, kind: 'live' | 'test', at, file, rows: [{Email, Name, Course, Passing Year, College}],
+              excluded, samples, results: null | { file, importedAt, matched, missing, unmatched, duplicates, statusCounts } }],
+  createdAt, updatedAt, readyAt, exportedAt }
 ```
 - Recipients are a **snapshot** taken when the campaign is created from Audience. Later changes to Candidates, including clearing them, never change a saved campaign.
 - Draft → Ready only when the checklist (`validateCampaign`) has no errors. Ready locks content and recipients; Back to Draft unlocks them.
 - Personalisation (`src/domain/personalise.js`) supports exactly `{{Name}}`, `{{Course}}`, `{{Passing Year}}`, `{{College}}`, case- and space-sensitive like Mergo. Values are HTML-escaped when merged into the body.
-- Delivery results (Phase 5) will be only the "Merge status" values imported from Mergo's sheet, shown exactly as written.
+- Ready → Exported on the first recipient download. Exported is final: content and recipients stay locked, and each export keeps the exact rows it wrote. A test export does not change the status.
+- Delivery results are only the "Merge status" and "Merge date" values imported from Mergo's sheet, shown exactly as written and attached to the export they match.
+
+**Opt-out** (`src/services/optouts/local.js`): `{ email, reason, at }`, emails lowercased and unique. Used by every export.
 
 **Security of the email body**
 - `sanitizeHtml` rebuilds the HTML with an allowlist: p, br, b, strong, i, em, u, ul, ol, li, and a with an http, https or mailto link. Everything else is removed, including every other attribute. It runs on every edit, paste, load and save.

@@ -2,7 +2,7 @@
    clicked through on desktop and phone sizes. Run with: npm run test:e2e
    Uses only fictional data. Screenshots go to test-results/ (not committed). */
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import * as XLSX from 'xlsx';
@@ -29,6 +29,12 @@ async function waitForServer() {
   throw new Error('preview server did not start');
 }
 
+function sheetFile(name, aoa, sheet) {
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), sheet);
+  return { name, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(XLSX.write(wb, { bookType: 'xlsx', type: 'buffer' })) };
+}
+
 function sampleFile(name = 'sample-upload.xlsx', aoa = SAMPLE_IMPORT_AOA) {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Template');
@@ -39,7 +45,8 @@ let browser;
 try {
   await waitForServer();
   browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
+  const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
@@ -219,6 +226,7 @@ try {
   await page.fill('#rcSearch', recips[blankIdx].email);
   await page.click('[data-rc-pv]');
   eq('preview jumps to the chosen recipient', await text('#pvPos'), `${blankIdx + 1} of ${m}`);
+  await page.waitForFunction(() => document.querySelector('#pvFrame').contentDocument?.body?.innerHTML.includes('class="fb"'), null, { timeout: 5000 }).catch(() => {});
   check('missing College shows the fallback', (await frameHtml()).includes('<mark class="fb" title="{{College}}">your college</mark>'));
   check('preview explains the fallback', (await text('#pvNote')).includes('has no College'));
   await page.click('[data-tab="content"]');
@@ -226,7 +234,7 @@ try {
   await page.waitForTimeout(300);
   check('without fallback the value is flagged as missing', (await frameHtml()).includes('<mark class="miss"'));
   await page.click('#pvMarks');
-  await page.waitForFunction(() => !document.querySelector('#pvFrame').contentDocument?.body?.innerHTML.includes('<mark'), null, { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction(() => { const b = document.querySelector('#pvFrame').contentDocument?.body; return b && !b.innerHTML.includes('<mark') && /learn at\s+into/.test(b.innerText); }, null, { timeout: 5000 }).catch(() => {});
   check('with highlights off, missing College is blank', !(await frameText()).includes('{{College}}') && /learn at\s+into/.test(await frameText()));
   await page.click('#pvMarks');
   await page.click('[data-tab="review"]');
@@ -332,6 +340,152 @@ try {
   await page.click('#askYes');
   await page.waitForFunction(() => document.querySelectorAll('#campTable tbody tr').length === 1);
   eq('delete removes the campaign', (await camps()).length, 1);
+
+  console.log('Mergo: export only when Ready');
+  await page.goto(`${URL_}#builder/${campId}`);
+  await page.waitForSelector('#bEdit:not([hidden])');
+  await page.click('[data-tab="mergo"]');
+  check('Draft: "mark Ready first" notice', await page.isVisible('#mgNotReady'));
+  check('Draft: download disabled', await page.isDisabled('#mgDownload'));
+  check('Draft: confirmation disabled', await page.isDisabled('#mgConfirm'));
+  check('Draft: test download disabled', await page.isDisabled('#mgTestDownload'));
+  await page.click('[data-goto="review"]');
+  await page.click('#markReady');
+  await page.click('#askYes');
+  await page.waitForFunction(() => document.querySelector('#cStatus').textContent === 'Ready');
+  await page.click('[data-tab="mergo"]');
+  check('Ready: notice gone', !(await page.isVisible('#mgNotReady')));
+  const c4 = (await camps()).find(c => c.id === campId);
+  const n4 = c4.recipients.length;
+  eq('all recipients will be exported', await num('#mgRows'), n4);
+  check('export verified against the preview', (await text('#mgVerify')).startsWith('✓ Spreadsheet values match the preview for all'));
+  check('download needs the confirmation', await page.isDisabled('#mgDownload'));
+
+  console.log('Mergo: opt-out list');
+  const optEmail = c4.recipients[0].email;
+  await page.fill('#ooAdd', `${optEmail.toUpperCase()}\nnot-an-email`);
+  await page.fill('#ooReason', 'Replied unsubscribe');
+  await page.click('#ooAddBtn');
+  await page.waitForFunction(n => document.querySelector('#mgRows')?.textContent === String(n), n4 - 1);
+  eq('opted-out recipient left out', await num('#mgRows'), n4 - 1);
+  eq('left-out count', await num('#mgExcluded'), 1);
+  check('reason shown', (await text('#mgSummary')).includes('Opted out'));
+  check('preview flags the opted-out recipient', (await text('#pvNote')).includes('is on the opt-out list'));
+  check('invalid opt-out address reported', (await text('#ooErr')).includes('not-an-email'));
+  check('opt-out listed, lowercased', (await text('#ooTable')).includes(optEmail));
+
+  console.log('Mergo: recipient spreadsheet');
+  await page.check('#mgConfirm');
+  const [dl1] = await Promise.all([page.waitForEvent('download'), page.click('#mgDownload')]);
+  const file1 = shot('export-live.xlsx');
+  await dl1.saveAs(file1);
+  check('file name', /_mergo_\d{4}-\d\d-\d\d\.xlsx$/.test(dl1.suggestedFilename()), dl1.suggestedFilename());
+  const wb1 = XLSX.read(readFileSync(file1), { type: 'buffer' });
+  const ws1 = wb1.Sheets[wb1.SheetNames[0]];
+  const aoa1 = XLSX.utils.sheet_to_json(ws1, { header: 1, raw: true, defval: '' });
+  eq('exact headers', JSON.stringify(aoa1[0]), JSON.stringify(['Email', 'Name', 'Course', 'Passing Year', 'College']));
+  eq('row count', aoa1.length - 1, n4 - 1);
+  check('opted-out address not in the file', !aoa1.some(r => r[0] === optEmail));
+  check('every cell is text, no formulas', Object.entries(ws1).filter(([a]) => a[0] !== '!').every(([, cell]) => cell.t === 's' && !cell.f));
+  const byMail = new Map(c4.recipients.map(r => [r.email, r]));
+  const fbVal = c4.fallbacks.College;
+  check('values match the campaign, with the College fallback', aoa1.slice(1).every(r => {
+    const x = byMail.get(r[0]);
+    return x && r[1] === x.name && r[2] === x.course && r[3] === String(x.passing_year) && r[4] === (x.college || fbVal);
+  }));
+  check('a blank College got the fallback', aoa1.slice(1).some(r => !byMail.get(r[0]).college && r[4] === fbVal));
+  await page.waitForFunction(() => document.querySelector('#cStatus').textContent === 'Exported');
+  eq('campaign is Exported (not Sent)', await text('#cStatus'), 'Exported');
+  check('lock notice explains export is not sending', (await text('#lockText')).includes('Exporting is not sending'));
+  check('Exported cannot go back to Draft', !(await page.isVisible('#toDraft')));
+  check('Exported keeps content locked', await page.$eval('#cSubject', e => e.readOnly));
+  check('confirmation resets after download', !(await page.isChecked('#mgConfirm')));
+
+  console.log('Mergo: re-export needs explicit confirmation');
+  await page.check('#mgConfirm');
+  eq('button warns it is a repeat', await text('#mgDownload'), 'Download again…');
+  await page.click('#mgDownload');
+  await page.waitForSelector('#askDlg[open]');
+  check('re-export warning mentions duplicates', (await text('#askText')).includes('get the email twice'));
+  await page.click('#askNo');
+  eq('cancelled: still one recipient export', (await camps()).find(c => c.id === campId).exports.filter(e => e.kind === 'live').length, 1);
+  await page.check('#mgConfirm');
+  await page.click('#mgDownload');
+  const [dl2] = await Promise.all([page.waitForEvent('download'), page.click('#askYes')]);
+  check('confirmed: second file downloaded', !!(await dl2.path()));
+  eq('both exports recorded', (await camps()).find(c => c.id === campId).exports.filter(e => e.kind === 'live').length, 2);
+
+  console.log('Mergo: test spreadsheet');
+  await page.fill('#mgTestAddr', 'qa1@example.org, qa2@example.org, qa3@example.org, qa4@example.org');
+  await page.click('#mgTestDownload');
+  check('more than 3 test addresses refused', (await text('#mgTestErr')).includes('at most 3'));
+  await page.fill('#mgTestAddr', 'qa1@example.org\nQA2@example.org, qa3@example.org');
+  const [dl3] = await Promise.all([page.waitForEvent('download'), page.click('#mgTestDownload')]);
+  const file3 = shot('export-test.xlsx');
+  await dl3.saveAs(file3);
+  check('test file is labelled TEST', dl3.suggestedFilename().startsWith('TEST_'));
+  const aoa3 = XLSX.utils.sheet_to_json(XLSX.read(readFileSync(file3), { type: 'buffer' }).Sheets.Test, { header: 1, defval: '' });
+  eq('test file holds only the 3 test addresses', JSON.stringify(aoa3.slice(1).map(r => r[0])), JSON.stringify(['qa1@example.org', 'qa2@example.org', 'qa3@example.org']));
+  eq('test rows use real recipients\' values', aoa3[1][1], c4.recipients[0].name);
+  check('no Candidate address in the test file', !aoa3.slice(1).some(r => byMail.has(r[0])));
+  eq('test export does not change the status', await text('#cStatus'), 'Exported');
+  check('test summary names the versions', (await text('#mgTestLast')).includes(`qa1@example.org gets ${c4.recipients[0].name}'s version`));
+
+  console.log('Mergo: copy subject and body');
+  await page.click('#mgCopySubject');
+  eq('subject copied with variables', await page.evaluate(() => navigator.clipboard.readText()), c4.subject);
+  await page.click('#mgCopyBody');
+  await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('Formatted body copied'));
+  const clip = await page.evaluate(async () => { const items = await navigator.clipboard.read(); const it = items[0]; return { types: it.types, html: await (await it.getType('text/html')).text() }; });
+  check('body copied as HTML', clip.types.includes('text/html') && clip.html.includes('<p>') && clip.html.includes('{{Name}}'));
+  check('copied body is sanitised', !/onerror|<script|javascript:/i.test(clip.html));
+
+  console.log('Mergo: result import');
+  // Test fixture only: these status values are invented to check that the app copies them
+  // verbatim. They are not presented anywhere as real Mergo output.
+  const live = aoa1.slice(1);
+  const resAoa = [[...aoa1[0], 'Merge status', 'Merge date'],
+    ...live.slice(1).map((r, i) => [...r, i % 2 ? 'FIXTURE STATUS B' : 'FIXTURE STATUS A', '24/12/2026 10:0' + (i % 10)]),
+    [...live[1], 'FIXTURE STATUS A', 'dup row'],
+    ['stranger@example.org', 'X', 'BTech', '2026', '', 'FIXTURE STATUS A', '']];
+  await page.setInputFiles('#mgResultIn', sheetFile('mergo-results.xlsx', resAoa, 'Recipients'));
+  await page.waitForSelector('#mgResults .result');
+  const resTxt = await text('#mgResults');
+  eq('matched rows', await num('#mgResults .mgMatched'), live.length - 1);
+  check('Merge status values kept verbatim', resTxt.includes('FIXTURE STATUS A') && resTxt.includes('FIXTURE STATUS B'));
+  check('Merge date kept verbatim', (await page.innerHTML('#mgResults')).includes('24/12/2026 10:00'));
+  check('missing row flagged', resTxt.includes('1 exported row missing from the file'));
+  check('unmatched row flagged', resTxt.includes('1 row not in this export'));
+  check('duplicate row flagged', resTxt.includes('1 duplicate row'));
+  eq('status is still Exported after results (never "Sent")', await text('#cStatus'), 'Exported');
+  const saved4 = (await camps()).find(c => c.id === campId);
+  check('results stored on the latest recipient export', !!saved4.exports.filter(e => e.kind === 'live').at(-1).results);
+  check('"Sent" appears nowhere as a status', !JSON.stringify(saved4).includes('"status":"Sent"'));
+  await page.setInputFiles('#mgResultIn', sheetFile('no-status.xlsx', [aoa1[0], live[0]], 'Recipients'));
+  await page.waitForFunction(() => document.querySelector('#mgResultErr')?.textContent.trim(), null, { timeout: 5000 }).catch(() => {});
+  check('file without Merge status refused', (await text('#mgResultErr')).includes('No "Merge status" column'));
+  await page.setInputFiles('#mgResultIn', sheetFile('test-results.xlsx', [[...aoa3[0], 'Merge status', 'Merge date'], ...aoa3.slice(1).map(r => [...r, 'FIXTURE TEST', ''])], 'Test'));
+  await page.waitForFunction(() => document.querySelectorAll('#mgResults .result').length === 2);
+  check('test results matched to the test sheet', (await text('#mgResults .result')).startsWith('Test sheet'));
+
+  console.log('Mergo: persistence');
+  await page.reload();
+  await page.waitForSelector('#bEdit:not([hidden])');
+  await page.click('[data-tab="mergo"]');
+  eq('Exported survives reload', await text('#cStatus'), 'Exported');
+  eq('results survive reload', await page.locator('#mgResults .result').count(), 2);
+  eq('opt-out survives reload', await num('#mgRows'), n4 - 1);
+  eq('export history lists 2 recipient exports and 1 test', await page.locator('#mgExportTable tbody tr').count(), 3);
+  await page.screenshot({ path: shot('desktop-mergo.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(200);
+  eq('mobile Mergo tab: no sideways scrolling', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.screenshot({ path: shot('mobile-mergo.png'), fullPage: true });
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.locator('[data-oo-rm]').first().click();
+  await page.click('#askYes');
+  await page.waitForFunction(n => document.querySelector('#mgRows')?.textContent === String(n), n4);
+  eq('removing the opt-out includes the recipient again', await num('#mgRows'), n4);
 
   console.log('Layout');
   await page.goto(`${URL_}#builder/${campId}`);

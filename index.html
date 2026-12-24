@@ -121,7 +121,7 @@
           </div>
         </div>
         <div class="notice info lockbar" id="lockbar" hidden>
-          <span><b>Ready.</b> This campaign is locked for the Mergo handoff (Phase 4). Move it back to Draft to make changes.</span>
+          <span id="lockText"><b>Ready.</b> This campaign is locked for the Mergo handoff. Move it back to Draft to make changes.</span>
           <button class="btn outline" id="toDraft" type="button">Back to Draft</button>
         </div>
 
@@ -131,6 +131,7 @@
               <button role="tab" data-tab="content" aria-selected="true" type="button">Content</button>
               <button role="tab" data-tab="recipients" aria-selected="false" type="button">Recipients <span class="pill" id="tabRc">0</span></button>
               <button role="tab" data-tab="review" aria-selected="false" type="button">Review <span class="pill" id="tabIssues"></span></button>
+              <button role="tab" data-tab="mergo" aria-selected="false" type="button">Mergo</button>
             </div>
 
             <!-- Content -->
@@ -213,6 +214,89 @@
                 <div class="row end wrap gap8" style="margin-top:16px">
                   <button class="btn primary big" id="markReady" type="button">Mark as Ready</button>
                 </div>
+              </div>
+            </div>
+
+            <!-- Mergo handoff -->
+            <div class="tabpanel" data-panel="mergo" hidden>
+              <div class="notice info" id="mgNotReady" hidden>
+                <b>Mark the campaign Ready first.</b> Only Ready campaigns can be exported. Finish the checklist on the <button class="link" type="button" data-goto="review">Review</button> tab.
+              </div>
+
+              <div class="card step" id="mgStep1">
+                <div class="step-h"><span class="num">1</span><div><h3>Confirm recipients</h3><p class="sub small">Who goes into the Mergo spreadsheet. Opted-out and duplicate recipients are left out.</p></div></div>
+                <div id="mgSummary"></div>
+                <label class="confirm"><input type="checkbox" id="mgConfirm"> <span id="mgConfirmText">I confirm these recipients may receive this email.</span></label>
+              </div>
+
+              <div class="card step">
+                <div class="step-h"><span class="num">2</span><div><h3>Download the recipient spreadsheet</h3><p class="sub small">Columns: <code>Email</code> <code>Name</code> <code>Course</code> <code>Passing Year</code> <code>College</code>, exactly matching the variables. Every cell is plain text.</p></div></div>
+                <div class="row wrap gap8"><button class="btn primary" id="mgDownload" type="button" disabled>Download spreadsheet (.xlsx)</button><span class="small muted" id="mgDownloadNote"></span></div>
+                <div id="mgExports"></div>
+              </div>
+
+              <div class="card step">
+                <div class="step-h"><span class="num">3</span><div><h3>Open it in Google Sheets</h3></div></div>
+                <ol class="howto">
+                  <li><a class="btn outline" href="https://sheets.new" target="_blank" rel="noopener noreferrer">Open a new Google Sheet ↗</a></li>
+                  <li>In the sheet: <b>File → Import → Upload</b>, choose the downloaded file, select <b>Replace spreadsheet</b>, then <b>Import data</b>.</li>
+                  <li>Check that row 1 reads <code>Email | Name | Course | Passing Year | College</code>. Don't rename the columns: Mergo matches the variables to them exactly.</li>
+                </ol>
+              </div>
+
+              <div class="card step">
+                <div class="step-h"><span class="num">4</span><div><h3>Create the Gmail draft</h3><p class="sub small">Mergo uses a Gmail draft as the email template.</p></div></div>
+                <div class="row wrap gap8">
+                  <button class="btn outline" id="mgCopySubject" type="button">Copy subject</button>
+                  <button class="btn outline" id="mgCopyBody" type="button">Copy formatted body</button>
+                  <a class="btn ghost" href="https://mail.google.com/mail/u/0/#inbox?compose=new" target="_blank" rel="noopener noreferrer">Open Gmail compose ↗</a>
+                </div>
+                <ol class="howto">
+                  <li>In Gmail, click <b>Compose</b>. Paste the subject into <b>Subject</b> and the body into the message. Keep the <code>{{…}}</code> variables exactly as they are.</li>
+                  <li>Leave <b>To</b> empty and close the window: Gmail saves it as a draft.</li>
+                </ol>
+              </div>
+
+              <div class="card step">
+                <div class="step-h"><span class="num">5</span><div><h3>Run Mergo</h3><p class="sub small">Steps as described in Mergo's help center. Mergo sends from your own Gmail account.</p></div></div>
+                <ol class="howto">
+                  <li>In the Google Sheet, open the <b>Mergo</b> add-on from the side panel, then click <b>Mail Merge</b>.</li>
+                  <li>In <b>Select a Gmail draft</b>, choose the draft with this campaign's subject. Mergo picks your newest draft automatically, so check it.</li>
+                  <li>Set <b>Email Column</b> to <code>Email</code>.</li>
+                  <li>Send yourself a test first: <b>More actions → Send a test email to myself</b>. It uses one email from your quota.</li>
+                  <li>When it looks right, click <b>SEND EMAILS</b>. Mergo then writes <b>Merge status</b> and <b>Merge date</b> into the sheet.</li>
+                </ol>
+                <div class="notice warn small">Send each campaign once. If you downloaded the spreadsheet more than once, import and send only one copy.</div>
+              </div>
+
+              <div class="card step">
+                <div class="step-h"><span class="num">6</span><div><h3>Import Mergo's results</h3><p class="sub small">After sending: in the Google Sheet, <b>File → Download → Microsoft Excel (.xlsx)</b>, then upload that file here. Results are matched to the exported recipients by Mail ID.</p></div></div>
+                <label class="drop compact" id="mgResultDrop" tabindex="0">
+                  <input type="file" id="mgResultIn" accept=".xlsx" hidden>
+                  <b>Upload Mergo's result spreadsheet (.xlsx)</b><span>or <u>choose a file</u></span>
+                </label>
+                <div class="notice err" id="mgResultErr" role="alert" hidden></div>
+                <div id="mgResults"></div>
+              </div>
+
+              <div class="card step test">
+                <div class="step-h"><span class="num">T</span><div><h3>Send a test (up to 3 addresses)</h3><p class="sub small">A separate spreadsheet that holds only the addresses you type here. Each one receives the email exactly as one real recipient would. No Candidate address is included.</p></div></div>
+                <label class="lbl small" for="mgTestAddr">Authorised test addresses</label>
+                <textarea class="field" id="mgTestAddr" rows="3" placeholder="one or more addresses, separated by commas or new lines (max 3)"></textarea>
+                <p class="ferr small" id="mgTestErr"></p>
+                <div class="row wrap gap8"><button class="btn outline" id="mgTestDownload" type="button" disabled>Download test spreadsheet</button></div>
+                <div id="mgTestInfo"></div>
+              </div>
+
+              <div class="card step">
+                <div class="step-h"><span class="num">⊘</span><div><h3>Opt-out list</h3><p class="sub small">Addresses here are left out of every Mergo export, for all campaigns. Add people who asked not to be contacted, for example those who replied "unsubscribe".</p></div></div>
+                <div class="optout-add">
+                  <textarea class="field" id="ooAdd" rows="2" placeholder="email addresses, one per line"></textarea>
+                  <input class="field" id="ooReason" placeholder="Reason (optional)" maxlength="120">
+                  <button class="btn outline" id="ooAddBtn" type="button">Add to opt-out list</button>
+                </div>
+                <p class="ferr small" id="ooErr"></p>
+                <div id="ooList"></div>
               </div>
             </div>
           </div>
