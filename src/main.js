@@ -1,7 +1,7 @@
 /* App shell: hash routing between pages and wiring of services into views.
    Routes: #audience, #builder (campaign list), #builder/<campaign id>, #history, #history/<campaign id>.
    Business rules live in src/domain (pure, tested); data access lives in src/services. */
-import { $, $$ } from './views/ui.js';
+import { $, $$, toast } from './views/ui.js';
 import { createLocalCandidateStore } from './services/candidates/local.js';
 import { createLocalCampaignStore } from './services/campaigns/local.js';
 import { createLocalOptOutStore } from './services/optouts/local.js';
@@ -10,18 +10,33 @@ import { mountBuilder } from './views/builder.js';
 import { mountHistory } from './views/history.js';
 
 const PAGES = { audience: 'Audience', builder: 'Campaign builder', history: 'Campaign management' };
-const store = createLocalCandidateStore(localStorage);
-const campaigns = createLocalCampaignStore(localStorage);
-const optouts = createLocalOptOutStore(localStorage);
+
+let storage;
+try { storage = window.localStorage; storage.getItem('test'); }
+catch (err) {
+  $('#noStorage').hidden = false;                        // blocked by browser settings: nothing here can work
+  throw err;
+}
+const store = createLocalCandidateStore(storage);
+const campaigns = createLocalCampaignStore(storage);
+const optouts = createLocalOptOutStore(storage);
 
 function navigate(hash, replace = false) {
   if (replace) location.replace(`#${hash}`);
   else location.hash = hash;
 }
 
-const audience = mountAudience({ store, storage: localStorage, onCreateCampaign: () => navigate('builder') });
-const builder = mountBuilder({ store, campaigns, optouts, storage: localStorage, navigate });
-const history = mountHistory({ campaigns, navigate });
+const audience = mountAudience({ store, storage, onCreateCampaign: () => navigate('builder') });
+const builder = mountBuilder({ store, campaigns, optouts, storage, navigate });
+
+/** Fills an empty workspace with the founder demonstration (docs/DEMO.md). */
+async function loadDemo() {
+  const demo = (await import('./data/demo.js')).demoWorkspace();
+  await store.addMany(demo.candidates);
+  await optouts.add([demo.optOut.email], demo.optOut.reason);
+  for (const c of demo.campaigns) await campaigns.save(c);
+}
+const history = mountHistory({ campaigns, navigate, loadDemo });
 
 let current = null;
 function route() {
@@ -40,5 +55,12 @@ function route() {
   if (page === 'history') history.render(param ? decodeURIComponent(param) : null);
 }
 
+// Another tab saved something: show it, so an old copy here never overwrites it.
+window.addEventListener('storage', async e => {
+  if (e.key && !e.key.startsWith('azislyCampaigns.')) return;
+  if (current === 'builder') await builder.sync();
+  else route();
+});
+window.addEventListener('unhandledrejection', e => toast(e.reason?.message || 'Something went wrong. Please try again.', 'err'));
 window.addEventListener('hashchange', route);
 route();

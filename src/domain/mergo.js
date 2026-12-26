@@ -103,11 +103,13 @@ export function parseTestAddresses(text) {
 /**
  * The test sheet: one row per test address. Each test address receives the email exactly as one
  * real recipient would (recipient 1, 2, 3 in order), so personalisation can be checked.
- * No Candidate address is ever included. Returns { rows, samples: [{ email, as }] } or { error }.
+ * No Candidate address is ever included, and an opted-out address is refused. Returns { rows, samples: [{ email, as }] } or { error }.
  */
-export function buildTestRows(campaign, testText) {
+export function buildTestRows(campaign, testText, optOuts = []) {
   const p = parseTestAddresses(testText);
   if (p.error) return p;
+  const opted = new Set([...optOuts].map(normEmail)), blocked = p.emails.filter(e => opted.has(e));
+  if (blocked.length) return { error: `On the opt-out list: ${blocked.join(', ')}` };
   if (!campaign.recipients.length) return { error: 'The campaign has no recipients to base the test on.' };
   const rows = [], samples = [];
   p.emails.forEach((email, i) => {
@@ -165,8 +167,9 @@ export function reconcileResults(sheet, exportRows) {
     matched.push({ email, mergeStatus, mergeDate, n });
   }
   const missing = [...exported].filter(e => !seen.has(e));
-  const statusCounts = {};
-  for (const m of matched) statusCounts[m.mergeStatus] = (statusCounts[m.mergeStatus] || 0) + 1;
+  const counts = new Map();                              // a Map, so a status like "__proto__" is counted too
+  for (const m of matched) counts.set(m.mergeStatus, (counts.get(m.mergeStatus) || 0) + 1);
+  const statusCounts = Object.fromEntries(counts);
   return { matched, missing, unmatched, duplicates, statusCounts };
 }
 

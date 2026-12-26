@@ -22,7 +22,7 @@ export function resultCard(e) {
       counts.map(([k, n]) => `<tr><td>${k ? esc(k) : '<span class="muted">(empty: Mergo wrote nothing in this row)</span>'}</td><td>${fmtN(n)}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">No matched rows</td></tr>'}</tbody></table>
     <div class="flags">${flag(r.missing, 'exported row missing from the file', 'a')}${flag(r.unmatched, 'row not in this export', 'r')}${flag(r.duplicates, 'duplicate row', 'r')}</div>
     <details class="excl"><summary>Rows with Merge status and Merge date</summary><div class="scroll"><table class="tbl small-tbl"><thead><tr><th>Mail ID</th><th>Merge status</th><th>Merge date</th></tr></thead><tbody>${
-      r.matched.slice(0, 500).map(m => `<tr><td data-l="Mail ID">${esc(m.email)}</td><td data-l="Merge status">${esc(m.mergeStatus) || '<span class="muted">–</span>'}</td><td data-l="Merge date">${esc(m.mergeDate) || '<span class="muted">–</span>'}</td></tr>`).join('')}</tbody></table></div></details>
+      r.matched.slice(0, 500).map(m => `<tr><td data-l="Mail ID">${esc(m.email)}</td><td data-l="Merge status">${esc(m.mergeStatus) || '<span class="muted">–</span>'}</td><td data-l="Merge date">${esc(m.mergeDate) || '<span class="muted">–</span>'}</td></tr>`).join('')}</tbody></table></div>${r.matched.length > 500 ? `<p class="small muted">The first 500 of ${fmtN(r.matched.length)} rows are listed. The counts above cover all rows.</p>` : ''}</details>
     <p class="small muted">This app shows Mergo's values as they are and never marks a campaign as sent by itself.</p>
   </div>`;
 }

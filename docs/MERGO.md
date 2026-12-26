@@ -33,7 +33,7 @@ Mergo Mail Merge is a Google Workspace add-on. It runs inside Google Sheets, Gma
 
 Details are in [LIVE-TEST.md](LIVE-TEST.md).
 
-- Merge status for a delivered row: `SENT`, in capitals.
+- Merge status after sending: `SENT`, in capitals. All 3 rows had it, including the one that landed in Spam, so it does not show inbox delivery.
 - No "Merge date" column was written.
 - The .xlsx downloaded from Google Sheets contains about 1,000 empty rows. The import skips them.
 - Formatting pasted into the Gmail draft (paragraphs, list, line break, italics) arrived intact.
@@ -65,7 +65,7 @@ Design rules that follow from the docs:
 1. **The tag names in the app are the sheet headers.** The variables `{{Name}}`, `{{Course}}`, `{{Passing Year}}` and `{{College}}` are exactly the export headers. A body written in the app therefore works in the Gmail draft unchanged. Because Mergo tags are case- and space-sensitive, the app refuses any tag that isn't one of these four.
 2. **Exports never contain "Merge status" or "Merge date".** Mergo writes those columns itself.
 3. **Empty values:** what Mergo does with an empty cell is not documented. So the app writes the configured fallback (for example "your college") into empty College cells. The sheet then holds exactly what the preview shows. Name, Course and Passing Year are mandatory in the MIS, so they are never empty.
-4. **Test sends:** a separate test export that can only contain up to 3 addresses the admin typed in. Candidate rows are never added to it.
+4. **Test sends:** Test campaigns can only make this export, never the recipient one. It is a separate test export that can only contain up to 3 addresses the admin typed in. Candidate rows are never added to it.
 5. **Volume:** the app warns when an export has more than 500 rows, and points to the quota. It does not split files: two sheets for one campaign make double sending more likely. Splitting can be added later if the plan quota needs it.
 6. **No repeat sending:** after export, a campaign is locked as Exported. Exporting again needs an explicit confirmation, and every export is recorded.
 7. **Opt-outs:** the app keeps an opt-out list for all campaigns, saved in the browser. Its addresses are removed from every export. The admin adds people who unsubscribed in Mergo, because the docs show no automatic way to bring them back.

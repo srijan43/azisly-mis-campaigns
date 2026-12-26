@@ -1,6 +1,6 @@
 /* Audience page: import Candidates from Excel, filter, search, page and select recipients,
    then hand the selection to the Campaign Builder. DOM only: rules live in src/domain. */
-import { $, $$, esc, fmtN, plural, toast } from './ui.js';
+import { $, $$, esc, fmtN, plural, toast, fileProblem } from './ui.js';
 import {
   emptyFilters, filterCandidates, sortCandidates, facets, paginate,
   selectIds, deselectIds, toggleId, selectAllFiltered, selectionState, pruneSelection, resolveRecipients,
@@ -8,6 +8,7 @@ import {
 import { analyseImport } from '../domain/importer.js';
 // SheetJS is large: load it only when a file is read or built.
 const excel = () => import('../services/excel.js');
+import { storageUsage } from '../services/storage.js';
 import { saveAudienceHandoff, clearAudienceHandoff } from '../services/handoff.js';
 import { FICTIONAL_CANDIDATES } from '../data/fictional-candidates.js';
 import { SAMPLE_IMPORT_AOA } from '../data/sample-import.js';
@@ -32,6 +33,13 @@ export function mountAudience({ store, storage, onCreateCampaign }) {
   function importError(msg) {
     const e = $('#importErr');
     e.textContent = msg; e.hidden = !msg;
+  }
+
+  async function importFile(f) {
+    const problem = fileProblem(f);
+    if (problem) importError(problem);
+    else await importBuffer(f.name, await f.arrayBuffer());
+    fileIn.value = '';
   }
 
   async function importBuffer(name, buffer) {
@@ -60,7 +68,7 @@ export function mountAudience({ store, storage, onCreateCampaign }) {
       await reload();
       toast(added.length ? `✔ ${plural(added.length, 'Candidate')} imported` : 'No new Candidates imported', added.length ? 'ok' : '');
     } catch (err) {
-      console.error(err);
+      console.warn(err);
       importError(err.message || 'The import failed.');
     } finally {
       S.busy = false;
@@ -85,11 +93,11 @@ export function mountAudience({ store, storage, onCreateCampaign }) {
   }
 
   const fileIn = $('#fileIn'), drop = $('#drop');
-  fileIn.addEventListener('change', async () => { const f = fileIn.files[0]; if (f) importBuffer(f.name, await f.arrayBuffer()); });
+  fileIn.addEventListener('change', async () => { const f = fileIn.files[0]; if (f) importFile(f); });
   drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileIn.click(); } });
   ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
-  drop.addEventListener('drop', async e => { const f = e.dataTransfer.files[0]; if (f) importBuffer(f.name, await f.arrayBuffer()); });
+  drop.addEventListener('drop', async e => { const f = e.dataTransfer.files[0]; if (f) importFile(f); });
   $('#tplBtn').addEventListener('click', async () => { const x = await excel(); x.saveFile('Azisly_candidate_template.xlsx', x.templateBuffer()); });
   $('#sampleBtn').addEventListener('click', async () => importBuffer('sample-fictional-candidates.xlsx', (await excel()).workbookBuffer(SAMPLE_IMPORT_AOA)));
   $('#summaryClose').addEventListener('click', () => { $('#summary').hidden = true; });
@@ -178,7 +186,8 @@ export function mountAudience({ store, storage, onCreateCampaign }) {
   $('#createBtn').addEventListener('click', () => {
     const { recipients, skipped } = resolveRecipients(S.all, S.sel);
     if (!recipients.length) return;
-    saveAudienceHandoff(storage, { candidateIds: recipients.map(c => c.id), filters: S.filters });
+    try { saveAudienceHandoff(storage, { candidateIds: recipients.map(c => c.id), filters: S.filters }); }
+    catch { toast('Browser storage is full. Delete some campaigns or Candidates and try again.', 'err'); return; }
     if (skipped.length) toast(`${plural(skipped.length, 'duplicate recipient')} left out`);
     onCreateCampaign();
   });
@@ -250,7 +259,14 @@ export function mountAudience({ store, storage, onCreateCampaign }) {
     $('#resetFilters').disabled = !chips.length;
   }
 
-  function render() { renderMs(); renderChips(); renderTable(); renderSelection(); }
+  function renderUsage() {
+    const { percent } = storageUsage(storage);
+    const u = $('#usage');
+    u.textContent = `Browser storage: ${percent}% used${percent >= 80 ? '. Delete campaigns or clear Candidates before importing more.' : ''}`;
+    u.className = percent >= 80 ? 'tag a' : 'muted';
+  }
+
+  function render() { renderMs(); renderChips(); renderTable(); renderSelection(); renderUsage(); }
 
   /* ---------- clear all ---------- */
   $('#clearAllBtn').addEventListener('click', () => $('#confirmDlg').showModal());

@@ -5,7 +5,7 @@
    - Counts come from saved campaigns and from Mergo's own "Merge status" values, imported from its sheet.
    - SENT is what Mergo reported. It is not inbox delivery, and Mergo gives us no open or click data.
    - Test campaigns and test sheets never count in the overview. */
-import { STATUS, displayName, liveExports, lastLiveExport } from './campaign.js';
+import { STATUS, displayName, isTestCampaign, liveExports, lastLiveExport } from './campaign.js';
 import { normEmail } from './mergo.js';
 
 /** The only success value seen from Mergo (docs/LIVE-TEST.md). Matched exactly; other values are shown, not counted. */
@@ -13,16 +13,6 @@ export const MERGO_SENT = 'SENT';
 export const RESULT = { NONE: 'Not exported', WAITING: 'Not imported', PARTIAL: 'Partly imported', DONE: 'Imported' };
 
 export const testExports = c => (c.exports || []).filter(e => e.kind === 'test');
-
-/**
- * Is this a test campaign? An explicit choice (c.isTest true or false) always wins. Otherwise a campaign
- * that has only ever produced test sheets is a test. Returns { isTest, reason: 'marked' | 'auto' | null }.
- */
-export function testInfo(c) {
-  if (typeof c.isTest === 'boolean') return { isTest: c.isTest, reason: c.isTest ? 'marked' : null };
-  const auto = testExports(c).length > 0 && !liveExports(c).length;
-  return { isTest: auto, reason: auto ? 'auto' : null };
-}
 
 /**
  * One outcome per Mail ID across some exports, so a sheet downloaded twice never counts a person twice.
@@ -66,7 +56,7 @@ export function resultStatus(exportsList) {
 
 /** Overview cards. Production campaigns only; tests is how many campaigns were left out. */
 export function overview(campaigns) {
-  const prod = campaigns.filter(c => !testInfo(c).isTest);
+  const prod = campaigns.filter(c => !isTestCampaign(c));
   const count = s => prod.filter(c => c.status === s).length;
   return {
     total: prod.length, draft: count(STATUS.DRAFT), ready: count(STATUS.READY), exported: count(STATUS.EXPORTED),
@@ -79,7 +69,7 @@ const distinct = (list, k) => [...new Set(list.map(r => r[k]).filter(v => v !== 
 
 /** The values one history table row shows. A test campaign's result status comes from all its sheets. */
 export function historyRow(c) {
-  const { isTest } = testInfo(c), recipients = c.recipients || [];
+  const isTest = isTestCampaign(c), recipients = c.recipients || [];
   return {
     id: c.id, name: displayName(c), subject: c.subject || '', createdAt: c.createdAt || '',
     courses: distinct(recipients, 'course'), years: distinct(recipients, 'passing_year'),

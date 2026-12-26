@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Azisly MIS · Campaigns</title>
+  <!-- Second line of defence behind the sanitiser and escaping: no inline or foreign scripts, no outside requests except the two font hosts. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Funnel+Display:wght@500;600;700&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
@@ -26,6 +29,8 @@
       <h1 id="pageTitle">Audience</h1>
       <span class="badge" title="All Candidates are fictional and use example.com addresses">Prototype · fictional Candidate data</span>
     </header>
+
+    <div class="notice err" id="noStorage" role="alert" hidden><b>Browser storage is blocked.</b> This prototype keeps its data in the browser. Allow site data for this page in the browser settings, then reload.</div>
 
     <section class="page" data-view="audience">
       <!-- Import -->
@@ -69,6 +74,7 @@
 
       <!-- Candidates -->
       <div class="card" id="candCard">
+        <h2>Candidates</h2>
         <div class="toolbar">
           <input class="search" id="search" type="search" placeholder="Search name, Mail ID, phone or college" aria-label="Search Candidates">
           <div class="ms" id="msCourse"></div>
@@ -90,7 +96,7 @@
         <div class="scroll"><table class="tbl" id="candTable"></table></div>
         <div class="empty" id="candEmpty" hidden></div>
         <div class="pager" id="pager"></div>
-        <div class="foot"><button class="link danger" id="clearAllBtn" type="button">Clear all Candidates from this browser</button></div>
+        <div class="foot row between wrap"><button class="link danger" id="clearAllBtn" type="button">Clear all Candidates from this browser</button><span id="usage"></span></div>
       </div>
     </section>
 
@@ -100,7 +106,7 @@
         <div class="row between wrap">
           <div>
             <h2>Campaigns</h2>
-            <p class="sub">Drafts and Ready campaigns saved in this browser. To start a new one, select Candidates on <a href="#audience">Audience</a> and click <b>Create Campaign</b>.</p>
+            <p class="sub">All campaigns saved in this browser. To start a new one, select Candidates on <a href="#audience">Audience</a> and click <b>Create Campaign</b>.</p>
           </div>
           <a class="btn primary" href="#audience">Select recipients</a>
         </div>
@@ -113,6 +119,10 @@
         <div class="cbar card">
           <a class="back" href="#builder" aria-label="All campaigns">‹ Campaigns</a>
           <input class="cname" id="cName" maxlength="120" placeholder="Name this campaign" aria-label="Campaign name" autocomplete="off">
+          <select class="sel ctype" id="cType" aria-label="Campaign type" title="Test campaigns are left out of the production numbers and can only make test spreadsheets">
+            <option value="Production">Production</option>
+            <option value="Test">Test</option>
+          </select>
           <span class="status" id="cStatus">Draft</span>
           <span class="saved muted small" id="cSaved" aria-live="polite"></span>
           <div class="cbar-actions">
@@ -192,7 +202,7 @@
                   <input class="search" id="rcSearch" type="search" placeholder="Search recipients" aria-label="Search recipients">
                   <span class="small" id="rcRemoved"></span>
                 </div>
-                <div class="scroll"><table class="tbl" id="rcTable"></table></div>
+                <div class="scroll"><table class="tbl small-tbl" id="rcTable"></table></div>
                 <div class="empty" id="rcEmpty" hidden></div>
                 <div class="pager" id="rcPager"></div>
                 <p class="muted small">Recipients are a snapshot taken when the campaign was created. Later changes on Audience don't change this list.</p>
@@ -222,6 +232,9 @@
               <div class="notice info" id="mgNotReady" hidden>
                 <b>Mark the campaign Ready first.</b> Only Ready campaigns can be exported. Finish the checklist on the <button class="link" type="button" data-goto="review">Review</button> tab.
               </div>
+
+              <div class="notice warn" id="mgTestType" hidden><b>Test campaign.</b> It can only make a test spreadsheet (section T below). To download the recipient spreadsheet, change its type to Production at the top of the page.</div>
+              <div class="notice err" id="mgOptErr" role="alert" hidden></div>
 
               <div class="card step" id="mgStep1">
                 <div class="step-h"><span class="num">1</span><div><h3>Confirm recipients</h3><p class="sub small">Who goes into the Mergo spreadsheet. Opted-out and duplicate recipients are left out.</p></div></div>
@@ -267,6 +280,7 @@
                   <li>When it looks right, click <b>SEND EMAILS</b>. Mergo then writes <b>Merge status</b> and <b>Merge date</b> into the sheet.</li>
                 </ol>
                 <div class="notice warn small">Send each campaign once. If you downloaded the spreadsheet more than once, import and send only one copy.</div>
+                <div class="notice warn small"><b>Spam risk:</b> in the live test, 1 of 3 emails landed in Spam although Mergo reported SENT. Before a real campaign, send from an Azisly domain account with SPF, DKIM and DMARC set up, and start with small batches.</div>
               </div>
 
               <div class="card step">
@@ -367,6 +381,7 @@
           </div>
         </div>
         <div class="notice warn hv-note" id="hvTestNote" hidden></div>
+        <div class="notice info hv-note" id="hvNote" hidden></div>
         <div class="cgrid hv-grid">
           <div class="card">
             <h3>Original campaign content</h3>

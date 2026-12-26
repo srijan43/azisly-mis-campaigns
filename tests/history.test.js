@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  RESULT, testInfo, mergoOutcomes, statusBreakdown, resultStatus, overview, historyRow,
+  RESULT, mergoOutcomes, statusBreakdown, resultStatus, overview, historyRow,
   filterHistory, sortHistory, recipientOutcomes, changedSinceTest,
 } from '../src/domain/history.js';
-import { createCampaign, updateCampaign, applyTemplate, markReady, backToDraft, recordExport, attachResults, setTestCampaign } from '../src/domain/campaign.js';
+import { createCampaign, updateCampaign, applyTemplate, markReady, backToDraft, recordExport, attachResults, setCampaignType, TYPE } from '../src/domain/campaign.js';
 import { buildRecipientRows, buildTestRows, reconcileResults } from '../src/domain/mergo.js';
 import { TEMPLATES } from '../src/domain/templates.js';
 import { FICTIONAL_CANDIDATES as ALL } from '../src/data/fictional-candidates.js';
@@ -38,9 +38,8 @@ test('only the exact value SENT is counted; other values are listed as written',
   assert.equal(b.statuses.reduce((n, s) => n + s.count, 0) + b.blank + b.noResult, b.total);
 });
 
-test('a campaign with only test sheets is a test and is left out of every number', () => {
-  const c = results(testSheet(ready('live-test')), 'T1', ['SENT', 'SENT']);
-  assert.deepEqual(testInfo(c), { isTest: true, reason: 'auto' });
+test('a Test campaign is left out of every number', () => {
+  const c = setCampaignType(results(testSheet(ready('live-test')), 'T1', ['SENT', 'SENT']), TYPE.TEST, at(6));
   assert.deepEqual(overview([c]), { total: 0, draft: 0, ready: 0, exported: 0, sent: 0, tests: 1 });
   assert.equal(historyRow(c).result, RESULT.DONE);
 });
@@ -48,20 +47,21 @@ test('a campaign with only test sheets is a test and is left out of every number
 test('test results in a production campaign never reach its SENT count or breakdown', () => {
   let c = live(testSheet(ready('a')), 'L1', 4);
   c = results(c, 'T1', ['SENT', 'SENT']);
-  assert.equal(testInfo(c).isTest, false);
   assert.deepEqual(overview([c]), { total: 1, draft: 0, ready: 0, exported: 1, sent: 0, tests: 0 });
   assert.equal(historyRow(c).result, RESULT.WAITING);
   assert.ok(recipientOutcomes(c).every(r => r.exported && r.status === null));
 });
 
-test('an explicit choice wins over the automatic one, and never changes content or status', () => {
+test('changing the type moves a campaign in and out of the numbers, and changes nothing else', () => {
   const l = results(live(ready('a')), 'L1', ['SENT', 'SENT', 'SENT', 'SENT']);
-  const t = setTestCampaign(l, true, at(9));
-  assert.deepEqual(testInfo(t), { isTest: true, reason: 'marked' });
+  const t = setCampaignType(l, TYPE.TEST, at(9));
   assert.equal(overview([t]).sent, 0);
-  assert.equal(overview([setTestCampaign(t, false, at(9))]).sent, 4);
-  assert.equal(testInfo(setTestCampaign(testSheet(ready('b')), false, at(9))).isTest, false);
-  assert.deepEqual({ ...t, isTest: undefined, updatedAt: 0 }, { ...l, isTest: undefined, updatedAt: 0 });
+  assert.equal(overview([setCampaignType(t, TYPE.PRODUCTION, at(9))]).sent, 4);
+  assert.deepEqual({ ...t, type: 0, updatedAt: 0 }, { ...l, type: 0, updatedAt: 0 });
+});
+
+test('a Production campaign that has only made test sheets still counts as a campaign', () => {
+  assert.equal(overview([testSheet(ready('b'))]).ready, 1);
 });
 
 test('a recipient in two downloads counts once; SENT is kept over later values and blanks', () => {

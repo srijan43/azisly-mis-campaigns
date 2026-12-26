@@ -9,6 +9,8 @@ import { VARIABLES, analyseContent, normaliseTags, token, valueFor } from './per
 import { resolveRecipients } from './audience.js';
 
 export const STATUS = { DRAFT: 'Draft', READY: 'Ready', EXPORTED: 'Exported' };
+/** Every campaign is one of these, chosen by the admin. Test campaigns can only make test sheets and are never in the metrics. */
+export const TYPE = { PRODUCTION: 'Production', TEST: 'Test' };
 export const DEFAULT_FALLBACKS = { College: 'your college' };
 export const LIMITS = { name: 120, subject: 150, subjectLong: 90, bodyHtml: 100000 };
 
@@ -21,11 +23,11 @@ export function snapshotRecipient(c) {
 }
 
 /** A new Draft campaign. candidates: the selected Candidate records (duplicates are dropped). */
-export function createCampaign({ id, now, candidates = [], filters = null }) {
+export function createCampaign({ id, now, candidates = [], filters = null, type = TYPE.PRODUCTION }) {
   const withIds = candidates.map(c => ({ ...c, id: c.id ?? c.candidateId }));
   const { recipients } = resolveRecipients(withIds, withIds.map(c => c.id));
   return {
-    id, name: '', subject: '', bodyHtml: '', templateId: null,
+    id, type, name: '', subject: '', bodyHtml: '', templateId: null,
     fallbacks: { ...DEFAULT_FALLBACKS },
     recipients: recipients.map(snapshotRecipient),
     removed: [],
@@ -153,6 +155,8 @@ export const displayName = c => String(c.name ?? '').trim() || 'Untitled campaig
 /* ---------------- Mergo export (Phase 4) ---------------- */
 
 export const canExport = c => c.status === STATUS.READY || c.status === STATUS.EXPORTED;
+/** The recipient spreadsheet is only for Production campaigns, so a real send is always in the metrics. */
+export const canExportLive = c => canExport(c) && !isTestCampaign(c);
 export const liveExports = c => (c.exports || []).filter(e => e.kind === 'live');
 export const lastLiveExport = c => liveExports(c).at(-1) || null;
 
@@ -163,6 +167,7 @@ export const lastLiveExport = c => liveExports(c).at(-1) || null;
 export function recordExport(c, record) {
   if (!canExport(c)) throw new Error('Only a Ready campaign can be exported. Review it and mark it Ready first.');
   if (!['live', 'test'].includes(record.kind)) throw new Error('Unknown export kind');
+  if (record.kind === 'live' && !canExportLive(c)) throw new Error('A Test campaign can only make test spreadsheets. Change its type to Production first.');
   const next = { ...c, exports: [...(c.exports || []), { ...record, results: null }], updatedAt: record.at };
   if (record.kind === 'live') {
     next.status = STATUS.EXPORTED;
@@ -177,8 +182,28 @@ export function attachResults(c, exportId, results) {
   return { ...c, exports: c.exports.map(e => (e.id === exportId ? { ...e, results } : e)), updatedAt: results.importedAt };
 }
 
+/* ---------------- Campaign type (Phase 6) ---------------- */
+
+export const isTestCampaign = c => c.type === TYPE.TEST;
+
 /**
- * Marks a campaign as a test (true) or production (false). Only changes how it is counted in
- * Campaign management, so it is allowed in every status, also when the content is locked.
+ * Sets the type. Only changes how the campaign is counted and what it may export, so it is allowed in
+ * every status, also when the content is locked.
  */
-export const setTestCampaign = (c, isTest, now) => ({ ...c, isTest: !!isTest, updatedAt: now });
+export function setCampaignType(c, type, now) {
+  if (!Object.values(TYPE).includes(type)) throw new Error('Unknown campaign type');
+  return { ...c, type, updatedAt: now };
+}
+
+/**
+ * Gives a campaign saved before Phase 6 its explicit type. Everything else is kept as it was.
+ * An earlier "Mark as test" choice (isTest) is kept; otherwise a campaign that only ever made test sheets
+ * becomes Test, and any other becomes Production. Campaigns that have a type are returned unchanged.
+ */
+export function migrateCampaign(c) {
+  if (Object.values(TYPE).includes(c.type)) return c;
+  const { isTest, ...rest } = c;
+  const kinds = (c.exports || []).map(e => e.kind);
+  const test = typeof isTest === 'boolean' ? isTest : kinds.includes('test') && !kinds.includes('live');
+  return { ...rest, type: test ? TYPE.TEST : TYPE.PRODUCTION };
+}

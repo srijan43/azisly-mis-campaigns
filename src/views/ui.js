@@ -5,6 +5,11 @@ export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;'
 export const fmtN = n => Number(n).toLocaleString('en-IN');
 export const plural = (n, one, many) => `${fmtN(n)} ${n === 1 ? one : (many || one + 's')}`;
 
+/** Largest upload accepted. 20,000 MIS rows are about 2 MB; this stops a wrong or hostile file from freezing the page. */
+export const MAX_FILE_MB = 10;
+/** Why an upload can't be read (checked before opening it), or ''. */
+export const fileProblem = f => (f.size > MAX_FILE_MB * 1024 * 1024 ? `This file is ${(f.size / 1048576).toFixed(1)} MB. The largest file accepted is ${MAX_FILE_MB} MB.` : '');
+
 let toastTimer;
 export function toast(msg, kind = '') {
   const t = $('#toast');

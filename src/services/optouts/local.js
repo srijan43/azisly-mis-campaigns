@@ -4,25 +4,26 @@
 
    Interface (a Supabase version must match it; table email_suppressions in docs/ARCHITECTURE.md):
      list(): Promise<[{ email, reason, at }]>     newest first
-     emails(): Promise<Set<string>>
+     emails(): Promise<Set<string>>               throws when the list can't be read, so exports stop
      add(emails[], reason): Promise<{ added, skipped }>
      remove(email): Promise<void> */
+import { readList, writeList } from '../storage.js';
+
 export const OPTOUT_KEY = 'azislyCampaigns.optouts.v1';
 const EMAIL_RX = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/;
 const norm = e => String(e ?? '').trim().toLowerCase();
 
 export function createLocalOptOutStore(storage = globalThis.localStorage, key = OPTOUT_KEY) {
-  function read() {
-    try { const v = JSON.parse(storage.getItem(key) || '[]'); return Array.isArray(v) ? v.filter(x => x && typeof x.email === 'string') : []; }
-    catch { return []; }
-  }
-  function write(list) {
-    try { storage.setItem(key, JSON.stringify(list)); }
-    catch { throw new Error('Could not save the opt-out list to browser storage.'); }
-  }
+  const valid = list => list.filter(x => x && typeof x.email === 'string');
+  const read = () => valid(readList(storage, key).list);
+  const write = list => writeList(storage, key, list, 'Browser storage is full, so the opt-out list was not saved. Delete some campaigns or Candidates and try again.');
   return {
     async list() { return read().sort((a, b) => String(b.at).localeCompare(String(a.at))); },
-    async emails() { return new Set(read().map(x => x.email)); },
+    async emails() {
+      const { list, unreadable } = readList(storage, key);
+      if (unreadable) throw new Error('The opt-out list in this browser cannot be read, so exports are blocked. Add the opted-out addresses again to start a new list.');
+      return new Set(valid(list).map(x => x.email));
+    },
     async add(emails, reason = '', at = new Date().toISOString()) {
       const list = read(), have = new Set(list.map(x => x.email));
       const added = [], skipped = [];

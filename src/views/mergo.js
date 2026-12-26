@@ -2,12 +2,12 @@
    guided Mergo steps, test sheet, opt-out list and result import.
    This app never sends email and never claims delivery: Mergo sends, and its own
    "Merge status" values are shown exactly as written. */
-import { $, esc, fmtN, plural, toast, ask, fmtTime } from './ui.js';
+import { $, esc, fmtN, plural, toast, ask, fmtTime, fileProblem } from './ui.js';
 import {
   MERGO_HEADERS, LARGE_EXPORT, buildRecipientRows, verifyAgainstPreview, buildTestRows,
   readResultSheet, reconcileResults, bestExportFor, exportFileName,
 } from '../domain/mergo.js';
-import { canExport, recordExport, attachResults, lastLiveExport, STATUS } from '../domain/campaign.js';
+import { canExport, canExportLive, isTestCampaign, recordExport, attachResults, lastLiveExport } from '../domain/campaign.js';
 import { exportsTable, resultCard } from './results.js';
 import { htmlToText, sanitizeHtml } from '../domain/sanitize.js';
 
@@ -43,15 +43,30 @@ async function copyRich(html, text) {
 }
 
 export function mountMergo({ getCampaign, commit, optouts, storage, onOptOuts = () => {} }) {
-  const S = { optOut: new Set(), build: null };
+  const S = { optOut: new Set(), optErr: '', build: null, busy: false };
 
-  async function refreshOptOuts() { S.optOut = await optouts.emails(); onOptOuts(S.optOut); }
+  // If the opt-out list can't be read, every export stays blocked: guessing could email someone who opted out.
+  async function refreshOptOuts() {
+    try { S.optOut = await optouts.emails(); S.optErr = ''; }
+    catch (err) { S.optOut = new Set(); S.optErr = err.message; }
+    $('#mgOptErr').textContent = S.optErr;
+    $('#mgOptErr').hidden = !S.optErr;
+    onOptOuts(S.optOut);
+  }
+  /** Runs one export at a time (a double click must not make two files) and reports any failure. */
+  async function once(work) {
+    if (S.busy) return;
+    S.busy = true;
+    try { await work(); } catch (err) { console.warn(err); toast(err.message || 'That did not work. Please try again.', 'err'); }
+    finally { S.busy = false; renderDownload(); }
+  }
 
   /* ---------- step 1: confirm ---------- */
   function renderSummary() {
     const c = getCampaign();
-    const ok = canExport(c);
-    $('#mgNotReady').hidden = ok;
+    const ok = canExportLive(c) && !S.optErr;
+    $('#mgNotReady').hidden = canExport(c);
+    $('#mgTestType').hidden = !isTestCampaign(c);
     S.build = buildRecipientRows(c, S.optOut);
     const { rows, excluded, neutralised } = S.build;
     const v = verifyAgainstPreview(c, rows);
@@ -83,7 +98,7 @@ export function mountMergo({ getCampaign, commit, optouts, storage, onOptOuts = 
   function renderDownload() {
     const c = getCampaign(), last = lastLiveExport(c);
     const btn = $('#mgDownload');
-    btn.disabled = !canExport(c) || !$('#mgConfirm').checked || !S.build?.rows.length;
+    btn.disabled = S.busy || !!S.optErr || !canExportLive(c) || !$('#mgConfirm').checked || !S.build?.rows.length;
     btn.textContent = last ? 'Download again…' : 'Download spreadsheet (.xlsx)';
     btn.className = `btn ${last ? 'outline' : 'primary'}`;
     $('#mgDownloadNote').textContent = last ? `Already exported ${fmtTime(last.at)} (${plural(last.rows.length, 'row')}).` : 'Downloading marks the campaign Exported. It does not send anything.';
@@ -91,25 +106,29 @@ export function mountMergo({ getCampaign, commit, optouts, storage, onOptOuts = 
   }
   $('#mgConfirm').addEventListener('change', renderDownload);
 
-  $('#mgDownload').addEventListener('click', async () => {
+  $('#mgDownload').addEventListener('click', () => once(async () => {
     let c = getCampaign();
-    if (!canExport(c) || !$('#mgConfirm').checked) return;
+    if (!canExportLive(c) || !$('#mgConfirm').checked) return;
     const last = lastLiveExport(c);
     if (last && !(await ask('Download the recipient spreadsheet again?',
       `This campaign was already exported ${fmtTime(last.at)}. If both files are sent with Mergo, recipients get the email twice. Download again only to replace a lost file, and send only one copy.`,
       'Download again', { danger: true }))) return;
+    const confirmed = S.build.rows.length;
     await refreshOptOuts();
+    if (S.optErr) { renderSummary(); throw new Error(S.optErr); }
     const { rows, excluded, neutralised } = buildRecipientRows(c, S.optOut);
+    if (rows.length !== confirmed) { $('#mgConfirm').checked = false; renderSummary(); toast('The recipients changed. Check them and confirm again.', 'err'); return; }
     if (!rows.length) { toast('Nobody left to export', 'err'); return; }
     const at = new Date().toISOString();
     const file = exportFileName(c.name, 'live', at);
     const x = await excel();
-    x.saveFile(file, x.mergoBuffer(rows, MERGO_HEADERS));
+    const buffer = x.mergoBuffer(rows, MERGO_HEADERS);
     c = recordExport(c, { id: crypto.randomUUID(), kind: 'live', at, file, rows, excluded: excluded.map(e => ({ email: e.email, reason: e.reason })), neutralised });
-    await commit(c);
+    await commit(c);                                     // record first: a file must never exist without its record
+    x.saveFile(file, buffer);
     $('#mgConfirm').checked = false;
     toast(`✔ ${file} downloaded. Campaign marked Exported (not sent).`, 'ok');
-  });
+  }));
 
   /* ---------- step 4: copy ---------- */
   $('#mgCopySubject').addEventListener('click', async () => {
@@ -129,30 +148,38 @@ export function mountMergo({ getCampaign, commit, optouts, storage, onOptOuts = 
   try { testAddr.value = storage.getItem(TEST_KEY) || ''; } catch { /* storage blocked */ }
   function renderTest() {
     const c = getCampaign();
-    $('#mgTestDownload').disabled = !canExport(c);
+    $('#mgTestDownload').disabled = !canExport(c) || !!S.optErr;
     const tests = (c.exports || []).filter(e => e.kind === 'test');
     const last = tests.at(-1);
     $('#mgTestInfo').innerHTML = last ? `<p class="small muted" id="mgTestLast">Last test sheet ${esc(fmtTime(last.at))}: ${esc((last.samples || []).map(s => `${s.email} gets ${s.as}'s version`).join('; '))}.</p>` : '';
   }
-  $('#mgTestDownload').addEventListener('click', async () => {
+  $('#mgTestDownload').addEventListener('click', () => once(async () => {
     let c = getCampaign();
     if (!canExport(c)) return;
-    const t = buildTestRows(c, testAddr.value);
+    await refreshOptOuts();
+    if (S.optErr) throw new Error(S.optErr);
+    const t = buildTestRows(c, testAddr.value, S.optOut);
     $('#mgTestErr').textContent = t.error || '';
     if (t.error) return;
     try { storage.setItem(TEST_KEY, t.rows.map(r => r['Email']).join(', ')); } catch { /* storage blocked */ }
     const at = new Date().toISOString();
     const file = exportFileName(c.name, 'test', at);
     const x = await excel();
-    x.saveFile(file, x.mergoBuffer(t.rows, MERGO_HEADERS, 'Test'));
+    const buffer = x.mergoBuffer(t.rows, MERGO_HEADERS, 'Test');
     c = recordExport(c, { id: crypto.randomUUID(), kind: 'test', at, file, rows: t.rows, excluded: [], neutralised: 0, samples: t.samples });
     await commit(c);
+    x.saveFile(file, buffer);
     toast(`✔ ${file} downloaded with ${plural(t.rows.length, 'test address', 'test addresses')}`, 'ok');
-  });
+  }));
 
   /* ---------- results ---------- */
   const resIn = $('#mgResultIn'), resDrop = $('#mgResultDrop');
   const resErr = m => { $('#mgResultErr').textContent = m || ''; $('#mgResultErr').hidden = !m; };
+  async function importFile(f) {
+    const problem = fileProblem(f);
+    if (problem) { resErr(problem); return; }
+    try { await importResults(f.name, await f.arrayBuffer()); } catch (err) { resErr(err.message || 'The import failed.'); }
+  }
   async function importResults(name, buffer) {
     resErr('');
     let c = getCampaign();
@@ -170,11 +197,11 @@ export function mountMergo({ getCampaign, commit, optouts, storage, onOptOuts = 
     await commit(c);
     toast(`✔ Results imported for the ${ex.kind === 'test' ? 'test' : 'recipient'} sheet of ${fmtTime(ex.at)}`, 'ok');
   }
-  resIn.addEventListener('change', async () => { const f = resIn.files[0]; if (f) await importResults(f.name, await f.arrayBuffer()); resIn.value = ''; });
+  resIn.addEventListener('change', async () => { const f = resIn.files[0]; if (f) await importFile(f); resIn.value = ''; });
   resDrop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); resIn.click(); } });
   ['dragenter', 'dragover'].forEach(t => resDrop.addEventListener(t, e => { e.preventDefault(); resDrop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach(t => resDrop.addEventListener(t, e => { e.preventDefault(); resDrop.classList.remove('over'); }));
-  resDrop.addEventListener('drop', async e => { const f = e.dataTransfer.files[0]; if (f) await importResults(f.name, await f.arrayBuffer()); });
+  resDrop.addEventListener('drop', async e => { const f = e.dataTransfer.files[0]; if (f) await importFile(f); });
 
   function renderResults() {
     const c = getCampaign();
@@ -192,12 +219,14 @@ export function mountMergo({ getCampaign, commit, optouts, storage, onOptOuts = 
   $('#ooAddBtn').addEventListener('click', async () => {
     const emails = $('#ooAdd').value.split(/[\s,;]+/).filter(Boolean);
     if (!emails.length) { $('#ooErr').textContent = 'Enter at least one email address.'; return; }
-    const { added, skipped } = await optouts.add(emails, $('#ooReason').value.trim());
+    let added, skipped;
+    try { ({ added, skipped } = await optouts.add(emails, $('#ooReason').value.trim())); }
+    catch (err) { $('#ooErr').textContent = err.message; return; }
     $('#ooErr').textContent = skipped.length ? skipped.map(s => `${s.email}: ${s.reason}`).join('; ') : '';
     $('#ooAdd').value = '';
     await refreshOptOuts();
     await renderOptOuts();
-    renderSummary();
+    renderSummary(); renderTest();
     if (added.length) toast(`✔ ${plural(added.length, 'address', 'addresses')} added to the opt-out list`, 'ok');
   });
   $('#ooList').addEventListener('click', async e => {
@@ -218,5 +247,3 @@ export function mountMergo({ getCampaign, commit, optouts, storage, onOptOuts = 
   }
   return { render };
 }
-
-export { STATUS };

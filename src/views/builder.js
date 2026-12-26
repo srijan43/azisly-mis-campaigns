@@ -5,7 +5,7 @@ import { $, $$, esc, fmtN, plural, toast, ask, fmtTime } from './ui.js';
 import { loadAudienceHandoff, clearAudienceHandoff } from '../services/handoff.js';
 import {
   createCampaign, updateCampaign, applyTemplate, removeRecipient, restoreRecipients, validateCampaign,
-  markReady, backToDraft, isLocked, displayName, STATUS, LIMITS,
+  markReady, backToDraft, isLocked, displayName, isTestCampaign, setCampaignType, liveExports, STATUS, TYPE, LIMITS,
 } from '../domain/campaign.js';
 import { TEMPLATES, templateById } from '../domain/templates.js';
 import { VARIABLES, token, renderText, renderHtml } from '../domain/personalise.js';
@@ -19,10 +19,18 @@ const now = () => new Date().toISOString();
 export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
   const S = { c: null, tab: 'content', pv: 0, recPage: 0, recQ: '', lastField: 'body', range: null, dirty: false, saveTimer: null, pvTimer: null };
   const body = $('#cBody'), subject = $('#cSubject'), name = $('#cName'), fb = $('#fbCollege');
-  // The Mergo tab changes the campaign through commit(): save at once, then redraw everything.
+  // Saves a changed campaign at once, then redraws. If saving fails, the old campaign stays and the error is thrown.
+  async function commit(c) {
+    await campaigns.save(c);
+    clearTimeout(S.saveTimer);
+    S.c = c; S.dirty = false;
+    $('#cSaved').textContent = `Saved ${fmtTime(c.updatedAt)}`;
+    renderAll();
+  }
+  const tryCommit = async c => { try { await commit(c); return true; } catch (err) { toast(err.message, 'err'); return false; } };
   const mergo = mountMergo({
     getCampaign: () => S.c,
-    commit: async c => { S.c = c; S.dirty = true; await flush(); renderAll(); },
+    commit,
     optouts, storage,
     onOptOuts: set => { S.optOut = set; if (S.c) renderPreview(); },
   });
@@ -38,7 +46,8 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
       const picked = h.candidateIds.map(id => byId.get(id)).filter(Boolean);
       if (picked.length) {
         const c = createCampaign({ id: crypto.randomUUID(), now: now(), candidates: picked, filters: h.filters });
-        await campaigns.save(c);
+        try { await campaigns.save(c); }
+        catch (err) { toast(err.message, 'err'); await showList(); return; }
         toast(`✔ New campaign with ${plural(c.recipients.length, 'recipient')}`, 'ok');
         navigate(`builder/${c.id}`, true);
         return;
@@ -54,13 +63,13 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
     $('#bList').hidden = false;
     const list = await campaigns.list();
     $('#campEmpty').hidden = !!list.length;
-    $('#campTable').innerHTML = list.length ? `<thead><tr><th>Campaign</th><th>Status</th><th>Recipients</th><th>Template</th><th>Last saved</th><th></th></tr></thead><tbody>${
+    $('#campTable').innerHTML = list.length ? `<thead><tr><th>Campaign</th><th>Status</th><th>Recipients</th><th>Template</th><th>Last saved</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${
       list.map(c => `<tr>
-        <td data-l="Campaign"><a href="#builder/${esc(c.id)}" class="strong">${esc(displayName(c))}</a><div class="muted small">${esc(c.subject || 'No subject yet')}</div></td>
+        <td data-l="Campaign"><a href="#builder/${esc(c.id)}" class="strong">${esc(displayName(c))}</a>${isTestCampaign(c) ? ' <span class="tag a">Test</span>' : ''}<div class="muted small">${esc(c.subject || 'No subject yet')}</div></td>
         <td data-l="Status"><span class="status ${esc(String(c.status).toLowerCase())}">${esc(c.status)}</span></td>
         <td data-l="Recipients">${fmtN(c.recipients.length)}</td>
         <td data-l="Template">${esc(templateById(c.templateId)?.name || '–')}</td>
-        <td data-l="Last saved">${esc(fmtTime(c.updatedAt))}</td>
+        <td data-l="Last saved" class="nw">${esc(fmtTime(c.updatedAt))}</td>
         <td class="actions"><a class="btn outline" href="#builder/${esc(c.id)}">${c.status === STATUS.DRAFT ? 'Edit' : 'Open'}</a>
           <button class="link danger" type="button" data-del="${esc(c.id)}">Delete</button></td></tr>`).join('')}</tbody>` : '';
   }
@@ -87,6 +96,18 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
     $('#rcSearch').value = '';
     $('#cSaved').textContent = `Saved ${fmtTime(c.updatedAt)}`;
     renderAll();
+  }
+
+  /** Another tab changed the saved data: take over its version instead of overwriting it. */
+  async function sync() {
+    if (!S.c) { await showList(); return; }
+    const c = await campaigns.get(S.c.id);
+    if (c && c.updatedAt === S.c.updatedAt) { mergo.render(); return; }
+    clearTimeout(S.saveTimer);
+    S.dirty = false;
+    if (!c) { toast('This campaign was deleted in another tab', 'err'); navigate('builder', true); return; }
+    await open(c.id);
+    toast('Updated: this campaign was changed in another tab');
   }
 
   /* ================= saving ================= */
@@ -240,10 +261,10 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
     const pages = Math.max(1, Math.ceil(list.length / REC_PAGE));
     S.recPage = Math.min(S.recPage, pages - 1);
     const rows = list.slice(S.recPage * REC_PAGE, S.recPage * REC_PAGE + REC_PAGE);
-    $('#rcTable').innerHTML = rows.length ? `<thead><tr><th>Name</th><th>Mail ID</th><th>Course</th><th>Passing Out Year</th><th>College</th><th></th></tr></thead><tbody>${
+    $('#rcTable').innerHTML = rows.length ? `<thead><tr><th>Name and Mail ID</th><th>Course</th><th>Year</th><th>College</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${
       rows.map(({ r, i }) => `<tr class="${i === S.pv ? 'cur' : ''}">
-        <td data-l="Name">${esc(r.name)}</td><td data-l="Mail ID">${esc(r.email)}</td><td data-l="Course">${esc(r.course)}</td>
-        <td data-l="Passing Out Year">${esc(r.passing_year)}</td><td data-l="College">${r.college ? esc(r.college) : '<span class="muted">–</span>'}</td>
+        <td data-l="Name">${esc(r.name)}<div class="muted small mail">${esc(r.email)}</div></td><td data-l="Course">${esc(r.course)}</td>
+        <td data-l="Year">${esc(r.passing_year)}</td><td data-l="College">${r.college ? esc(r.college) : '<span class="muted">–</span>'}</td>
         <td class="actions"><button class="link" type="button" data-rc-pv="${i}">Preview</button>
           <button class="icon rm" type="button" data-rc-rm="${esc(r.candidateId)}" aria-label="Remove ${esc(r.name)}" title="Remove" ${locked ? 'disabled' : ''}>×</button></td></tr>`).join('')}</tbody>` : '';
     $('#rcEmpty').hidden = !!rows.length;
@@ -271,6 +292,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
     const t = templateById(c.templateId);
     const dd = [
       ['Campaign name', esc(displayName(c))], ['Subject', esc(c.subject || '–')], ['Status', `<span class="status ${esc(c.status.toLowerCase())}">${esc(c.status)}</span>`],
+      ['Campaign type', c.type === TYPE.TEST ? 'Test (left out of the production numbers)' : 'Production'],
       ['Recipients', fmtN(c.recipients.length) + (c.removed.length ? ` <span class="muted">(${fmtN(c.removed.length)} removed)</span>` : '')],
       ['Template', esc(t ? `${t.name} (edited copy)` : 'None')], ['If College is empty', c.fallbacks?.College ? `"${esc(c.fallbacks.College)}"` : '<span class="muted">left blank</span>'],
       ['Created', esc(fmtTime(c.createdAt))], ['Last change', esc(fmtTime(c.updatedAt))], ...(c.readyAt ? [['Marked Ready', esc(fmtTime(c.readyAt))]] : []),
@@ -292,17 +314,11 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
   $('#markReady').addEventListener('click', async () => {
     if (!S.c || !validateCampaign(S.c).ready) return;
     if (!(await ask('Mark this campaign as Ready?', `Its content and ${plural(S.c.recipients.length, 'recipient')} will be locked for the Mergo handoff. You can move it back to Draft at any time. Nothing is sent.`, 'Mark as Ready'))) return;
-    S.c = markReady(S.c, now());
-    S.dirty = true; await flush();
-    renderAll();
-    toast('✔ Campaign is Ready', 'ok');
+    if (await tryCommit(markReady(S.c, now()))) toast('✔ Campaign is Ready', 'ok');
   });
   $('#toDraft').addEventListener('click', async () => {
     if (!S.c || S.c.status !== STATUS.READY) return;
-    S.c = backToDraft(S.c, now());
-    S.dirty = true; await flush();
-    renderAll();
-    toast('Back to Draft. You can edit again.');
+    if (await tryCommit(backToDraft(S.c, now()))) toast('Back to Draft. You can edit again.');
   });
 
   /* ================= preview ================= */
@@ -338,6 +354,15 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
   $('#pvNext').addEventListener('click', () => { S.pv++; renderPreview(); if (S.tab === 'recipients') renderRecipients(); });
   $('#pvMarks').addEventListener('change', renderPreview);
 
+  /* ================= campaign type ================= */
+  $('#cType').addEventListener('change', async e => {
+    const type = e.target.value;
+    const real = type === TYPE.TEST && liveExports(S.c).length;
+    if (real && !(await ask('Change to a Test campaign?', 'Its recipient spreadsheet was already downloaded. As a Test campaign it leaves the production numbers and can only make test spreadsheets.', 'Change to Test'))) { renderHeader(); return; }
+    if (await tryCommit(setCampaignType(S.c, type, now()))) toast(`This is now a ${type} campaign`, 'ok');
+    else renderHeader();
+  });
+
   /* ================= header, tabs, lock ================= */
   function renderSubjectCount() {
     const n = subject.value.trim().length;
@@ -351,12 +376,14 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
     const st = $('#cStatus');
     st.textContent = c.status;
     st.className = `status ${c.status.toLowerCase()}`;
+    $('#cType').value = c.type;
+    $('#cType').classList.toggle('test', isTestCampaign(c));
   }
   function setLock() {
     const locked = isLocked(S.c);
     const exported = S.c.status === STATUS.EXPORTED;
     $('#lockText').innerHTML = exported
-      ? `<b>Exported ${esc(fmtTime(S.c.exportedAt))}.</b> The recipient spreadsheet may already be in Mergo, so this campaign stays locked. Exporting is not sending: delivery shows only in Mergo's results.`
+      ? `<b>Exported ${esc(fmtTime(S.c.exportedAt))}.</b> The recipient spreadsheet may already be in Mergo, so this campaign stays locked. Exporting is not sending: whether it was sent shows only in Mergo's results.`
       : '<b>Ready.</b> This campaign is locked for the Mergo handoff. Move it back to Draft to make changes.';
     $('#toDraft').hidden = exported;
     name.readOnly = subject.readOnly = fb.readOnly = locked;
@@ -383,5 +410,5 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
     mergo.render();
   }
 
-  return { render, flush };
+  return { render, flush, sync };
 }

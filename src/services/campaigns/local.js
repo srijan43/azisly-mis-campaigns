@@ -7,22 +7,16 @@
      remove(id): Promise<void>
 
    Each campaign keeps its own recipient snapshot, so clearing or changing Candidates
-   never changes a saved campaign. `storage` is injectable for tests. */
+   never changes a saved campaign. Campaigns saved before Phase 6 get their explicit type when they are
+   read (migrateCampaign), and it is stored with the next save. `storage` is injectable for tests. */
+import { readList, writeList } from '../storage.js';
+import { migrateCampaign } from '../../domain/campaign.js';
+
 export const CAMPAIGNS_KEY = 'azislyCampaigns.campaigns.v1';
 
 export function createLocalCampaignStore(storage = globalThis.localStorage, key = CAMPAIGNS_KEY) {
-  function read() {
-    try {
-      const v = JSON.parse(storage.getItem(key) || '[]');
-      return Array.isArray(v) ? v.filter(c => c && typeof c.id === 'string') : [];
-    } catch { return []; }
-  }
-  function write(list) {
-    try { storage.setItem(key, JSON.stringify(list)); }
-    catch (e) {
-      throw new Error(/quota/i.test(e?.name + e?.message) ? 'Browser storage is full. Delete some campaigns or Candidates and try again.' : 'Could not save to browser storage.');
-    }
-  }
+  const read = () => readList(storage, key).list.filter(c => c && typeof c.id === 'string').map(migrateCampaign);
+  const write = list => writeList(storage, key, list, 'Browser storage is full. Delete some campaigns or Candidates and try again.');
   return {
     kind: 'local',
     async list() { return read().sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))); },

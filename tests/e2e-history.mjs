@@ -46,6 +46,8 @@ const SEED = [
   res(exp(markReady(make('tst', 'Mergo live test', ALL.slice(0, 3), 16), at(16, 11)), 'only-test', 'test', 16, 12), 'only-test', 16, () => 'SENT'),
 ];
 
+delete SEED[4].type;                   // saved before Phase 6: must become a Test campaign
+SEED[3].isTest = false; delete SEED[3].type;
 const viteBin = fileURLToPath(new URL('../node_modules/vite/bin/vite.js', import.meta.url));
 // --bypass-lock: both browser test files serve the same finished build at once, on their own ports.
 const server = spawn(process.execPath, [viteBin, 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: 'ignore' });
@@ -146,9 +148,9 @@ try {
   check('no rates or percentages anywhere', !/%|open rate|click rate|delivery rate|delivered/i.test(await page.innerText('[data-view="history"]')));
   await page.screenshot({ path: shot('desktop-history-details.png'), fullPage: true });
 
-  console.log('Test campaigns');
+  console.log('Test campaigns (one saved before types existed)');
   await view('tst');
-  check('test-only campaign explained', (await text('#hvTestNote')).includes('only produced test sheets'));
+  check('test-only campaign explained', (await text('#hvTestNote')).includes('Left out of the overview'));
   check('its breakdown stays empty', (await text('#hvBreakdown')).includes('has not been downloaded'));
   await page.screenshot({ path: shot('desktop-history-test.png'), fullPage: true });
   await view('exp1');

@@ -1,25 +1,14 @@
 /* Candidate store in LocalStorage (prototype). Works like the MIS candidates table:
    Mail ID and phone are unique, and only records that pass the MIS constraints are kept.
    `storage` is injectable (anything with getItem/setItem/removeItem) so tests can use a fake. */
+import { readList, writeList } from '../storage.js';
 import { candidateProblems } from '../../domain/candidate.js';
 
 export const STORAGE_KEY = 'azislyCampaigns.candidates.v1';
 
 export function createLocalCandidateStore(storage = globalThis.localStorage, key = STORAGE_KEY) {
-  function read() {
-    try {
-      const v = JSON.parse(storage.getItem(key) || '[]');
-      return Array.isArray(v) ? v : [];
-    } catch { return []; }               // unreadable data: start empty rather than crash
-  }
-  function write(list) {
-    try { storage.setItem(key, JSON.stringify(list)); }
-    catch (e) {
-      throw new Error(/quota/i.test(e?.name + e?.message)
-        ? 'Browser storage is full. Clear some Candidates and try again.'
-        : 'Could not save to browser storage.');
-    }
-  }
+  const read = () => readList(storage, key).list;       // unreadable data: start empty rather than crash
+  const write = list => writeList(storage, key, list, 'Browser storage is full. Clear some Candidates and try again.');
 
   return {
     kind: 'local',
