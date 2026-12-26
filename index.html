@@ -16,7 +16,7 @@
     <nav aria-label="Main">
       <a href="#audience" data-page="audience">Audience</a>
       <a href="#builder" data-page="builder">Campaign builder</a>
-      <a href="#history" data-page="history">Campaign history</a>
+      <a href="#history" data-page="history">Campaign management</a>
     </nav>
     <p class="side-note">Prototype. Separate from the official Azisly MIS.</p>
   </aside>
@@ -329,9 +329,84 @@
     </section>
 
     <section class="page" data-view="history" hidden>
-      <div class="card">
-        <h2>Campaign history</h2>
-        <p class="next">Phase 5: campaigns with Draft, Ready and Exported statuses, and results imported from Mergo.</p>
+      <!-- Overview and history table -->
+      <div class="stack" id="hList">
+        <div class="card">
+          <h2>Overview</h2>
+          <p class="sub small" id="hTests"></p>
+          <div class="stats overview" id="hCards"></div>
+        </div>
+        <div class="card">
+          <div class="row between wrap">
+            <h2>Campaign history</h2>
+            <span class="muted small" id="hCount" aria-live="polite"></span>
+          </div>
+          <div class="toolbar hist-tools">
+            <input class="search" id="hSearch" type="search" placeholder="Name, subject, course or year" aria-label="Search campaigns">
+            <select class="sel" id="hStatus" aria-label="Campaign status"></select>
+            <select class="sel" id="hResult" aria-label="Result import status"></select>
+            <select class="sel" id="hType" aria-label="Production or test"></select>
+            <select class="sel" id="hSort" aria-label="Sort by"></select>
+            <button class="link" id="hReset" type="button">Reset filters</button>
+          </div>
+          <div class="scroll"><table class="tbl" id="hTable"></table></div>
+          <div class="empty" id="hEmpty" hidden></div>
+          <div class="pager" id="hPager"></div>
+        </div>
+      </div>
+
+      <!-- Campaign details (read-only) -->
+      <div class="stack" id="hView" hidden>
+        <div class="card hv-head">
+          <a class="back" href="#history" aria-label="All campaigns">‹ Campaigns</a>
+          <h2 id="hvName"></h2>
+          <span id="hvBadges"></span>
+          <div class="row wrap gap8 hv-actions">
+            <button class="btn ghost" id="hvType" type="button"></button>
+            <a class="btn outline" id="hvOpen">Open in builder</a>
+          </div>
+        </div>
+        <div class="notice warn hv-note" id="hvTestNote" hidden></div>
+        <div class="cgrid hv-grid">
+          <div class="card">
+            <h3>Original campaign content</h3>
+            <p class="sub small" id="hvContentNote"></p>
+            <div class="hv-mail">
+              <div class="pmeta"><div><span>Subject</span><b id="hvSubject"></b></div></div>
+              <iframe id="hvFrame" title="Campaign email content" sandbox="allow-same-origin"></iframe>
+            </div>
+          </div>
+          <div class="stack">
+            <div class="card">
+              <div class="row between wrap"><h3>Status breakdown</h3><span id="hvResultBadge"></span></div>
+              <div id="hvBreakdown"></div>
+            </div>
+            <div class="card">
+              <h3>Campaign details</h3>
+              <dl class="details" id="hvFacts"></dl>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Recipient snapshot</h3>
+          <p class="sub small"><span id="hvRecN"></span>, as saved in the campaign. Later changes on Audience don't change this list.</p>
+          <div class="scroll hv-gap"><table class="tbl" id="hvRecTable"></table></div>
+          <div class="pager" id="hvRecPager"></div>
+        </div>
+        <div class="card">
+          <h3>Export history</h3>
+          <div class="hv-gap" id="hvExports"></div>
+        </div>
+        <div class="card">
+          <h3>Imported Mergo results</h3>
+          <div class="hv-gap" id="hvResults"></div>
+        </div>
+        <div class="card hv-tests" id="hvTests" hidden>
+          <h3>Test sheets and results <span class="tag a">Not counted</span></h3>
+          <p class="sub small">Sent only to typed test addresses. Kept apart from the recipient results above and from the overview.</p>
+          <div class="hv-gap" id="hvTestExports"></div>
+          <div id="hvTestResults"></div>
+        </div>
       </div>
     </section>
   </main>

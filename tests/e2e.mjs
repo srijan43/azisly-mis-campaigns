@@ -20,7 +20,8 @@ function check(name, ok, info = '') {
 const eq = (name, a, b) => check(name, a === b, `(got ${JSON.stringify(a)}, want ${JSON.stringify(b)})`);
 
 const viteBin = fileURLToPath(new globalThis.URL('../node_modules/vite/bin/vite.js', import.meta.url));
-const server = spawn(process.execPath, [viteBin, 'preview', '--port', String(PORT), '--strictPort'], { stdio: 'ignore' });
+// --bypass-lock: both browser test files serve the same finished build at once, on their own ports.
+const server = spawn(process.execPath, [viteBin, 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: 'ignore' });
 async function waitForServer() {
   for (let i = 0; i < 60; i++) {
     try { if ((await fetch(URL_)).ok) return; } catch { /* not up yet */ }

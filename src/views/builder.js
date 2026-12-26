@@ -11,22 +11,10 @@ import { TEMPLATES, templateById } from '../domain/templates.js';
 import { VARIABLES, token, renderText, renderHtml } from '../domain/personalise.js';
 import { sanitizeHtml, safeHref, htmlToText } from '../domain/sanitize.js';
 import { mountMergo } from './mergo.js';
+import { previewDoc, autoFit } from './frame.js';
 
 const REC_PAGE = 10;
 const now = () => new Date().toISOString();
-
-// The preview document. The iframe is sandboxed (no scripts) and this CSP blocks every external load.
-const previewDoc = body => `<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<style>
-  html,body{margin:0;background:#fff}
-  body{padding:22px 26px 26px;font:15px/1.6 Arial,Helvetica,sans-serif;color:#202124;overflow-wrap:anywhere}
-  p{margin:0 0 12px} ul,ol{margin:0 0 12px;padding-left:22px} li{margin:2px 0} a{color:#1a5fb4}
-  mark{border-radius:3px;padding:0 2px;color:inherit}
-  mark.v{background:#E3EEFB} mark.fb{background:#FFF1CC} mark.miss{background:#FDE2DE;color:#9B1C12}
-  mark.bad{background:#C8372D;color:#fff}
-  .empty{color:#8A97A6;font-style:italic}
-</style></head><body>${body}</body></html>`;
 
 export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
   const S = { c: null, tab: 'content', pv: 0, recPage: 0, recQ: '', lastField: 'body', range: null, dirty: false, saveTimer: null, pvTimer: null };
@@ -345,19 +333,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
     if (S.optOut?.has(String(r.email).trim().toLowerCase())) notes.push(`${r.name} is on the opt-out list and is left out of the Mergo spreadsheet.`);
     $('#pvNote').textContent = notes.join(' ');
   }
-  // Fit the preview frame to its content; re-measure when the width changes (text re-wraps).
-  function fitFrame() {
-    const f = $('#pvFrame');
-    try {
-      const doc = f.contentDocument;
-      if (!doc?.body) return;
-      f.style.height = '0px';
-      f.style.height = Math.max(260, doc.documentElement.scrollHeight) + 'px';
-    } catch { /* not readable */ }
-  }
-  $('#pvFrame').addEventListener('load', fitFrame);
-  let fitTimer;
-  window.addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(fitFrame, 100); });
+  autoFit($('#pvFrame'));
   $('#pvPrev').addEventListener('click', () => { S.pv--; renderPreview(); if (S.tab === 'recipients') renderRecipients(); });
   $('#pvNext').addEventListener('click', () => { S.pv++; renderPreview(); if (S.tab === 'recipients') renderRecipients(); });
   $('#pvMarks').addEventListener('change', renderPreview);

@@ -60,6 +60,15 @@ Open a **Ready** campaign and go to the **Mergo** tab. A Draft shows only "Mark 
 
 **Opt-out list**: addresses on it are left out of every export, for every campaign.
 
+## Using it (Phase 5: Campaign management)
+
+1. **Overview**: total, Draft and Exported campaigns, and recipients Mergo reported as `SENT`. Ready campaigns are part of the total.
+   - Each recipient counts once per campaign, even if the spreadsheet was downloaded twice.
+   - Only the exact value `SENT` counts, and only from imported results of recipient spreadsheets. It is not inbox delivery. The app has no delivery, open or click figures and shows none.
+2. **Campaign history**: search by name, subject, course or year; filter by campaign status, result import status, and production or test; sort with the menu or the column headers.
+3. **View campaign**: original content, recipient snapshot, status breakdown, export history and imported results. Test sheets and their results have their own section.
+4. **Test campaigns** are left out of the overview. A campaign that has only produced test sheets counts as a test until its recipient spreadsheet is downloaded. **Mark as test** and **Count as production** override this.
+
 `src/domain/mis-rules.js` is an unchanged copy of `azisly-mis/frontend/src/rules.js`, and a test checks that the two files match. To pick up changes from the MIS, copy the file again. Never edit the copy.
 
 ## Docs

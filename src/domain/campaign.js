@@ -176,3 +176,9 @@ export function attachResults(c, exportId, results) {
   if (!(c.exports || []).some(e => e.id === exportId)) throw new Error('That export does not belong to this campaign.');
   return { ...c, exports: c.exports.map(e => (e.id === exportId ? { ...e, results } : e)), updatedAt: results.importedAt };
 }
+
+/**
+ * Marks a campaign as a test (true) or production (false). Only changes how it is counted in
+ * Campaign management, so it is allowed in every status, also when the content is locked.
+ */
+export const setTestCampaign = (c, isTest, now) => ({ ...c, isTest: !!isTest, updatedAt: now });

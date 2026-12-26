@@ -52,6 +52,7 @@ azisly-mis-campaigns/
       campaign.js         campaign model, snapshot, checklist, status rules, exports (Phase 3, 4)
       mergo.js            Mergo sheet rows, exclusions, preview check, formula guard,
                           test rows, result sheet parse and matching (Phase 4)
+      history.js          overview metrics, test campaigns, breakdown, search, filters, sorting (Phase 5)
     services/
       candidates/index.js       fixture source                     (Phase 1)
       candidates/local.js       LocalStorage store, unique Mail ID and phone (Phase 2)
@@ -61,9 +62,11 @@ azisly-mis-campaigns/
       excel.js                  SheetJS read and write helpers, Mergo sheet, result read (Phase 2, 4)
     views/
       ui.js  audience.js  builder.js  mergo.js  history.js
+      frame.js  results.js      shared email frame, export table and result card (Phase 5)
   tests/
     *.test.js             node --test unit tests
     e2e.mjs               Playwright browser tests                 (from Phase 2)
+    e2e-history.mjs       Campaign management browser tests, run at the same time (Phase 5)
 ```
 
 ## Data model
@@ -81,6 +84,7 @@ azisly-mis-campaigns/
   status: 'Draft' | 'Ready' | 'Exported', // never 'Sent'
   exports: [{ id, kind: 'live' | 'test', at, file, rows: [{Email, Name, Course, Passing Year, College}],
               excluded, samples, results: null | { file, importedAt, matched, missing, unmatched, duplicates, statusCounts } }],
+  isTest,                                  // optional: true or false once the admin chooses; otherwise worked out
   createdAt, updatedAt, readyAt, exportedAt }
 ```
 - Recipients are a **snapshot** taken when the campaign is created from Audience. Later changes to Candidates, including clearing them, never change a saved campaign.
@@ -88,6 +92,8 @@ azisly-mis-campaigns/
 - Personalisation (`src/domain/personalise.js`) supports exactly `{{Name}}`, `{{Course}}`, `{{Passing Year}}`, `{{College}}`, case- and space-sensitive like Mergo. Values are HTML-escaped when merged into the body.
 - Ready → Exported on the first recipient download. Exported is final: content and recipients stay locked, and each export keeps the exact rows it wrote. A test export does not change the status.
 - Delivery results are only the "Merge status" and "Merge date" values imported from Mergo's sheet, shown exactly as written and attached to the export they match.
+
+**Metrics** (`src/domain/history.js`): the overview uses production campaigns and their live exports only. `SENT` is matched exactly, once per Mail ID per campaign; every other Merge status is listed as written. A campaign with test exports and no live export is a test unless `isTest` says otherwise.
 
 **Opt-out** (`src/services/optouts/local.js`): `{ email, reason, at }`, emails lowercased and unique. Used by every export.
 

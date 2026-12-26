@@ -82,7 +82,7 @@ a { color: var(--navy-2); }
 .stat b { display: block; font: 600 22px var(--display); }
 .stat span { font-size: 13px; color: var(--ink-2); }
 .stat.g { border-top-color: #1E8E5A; } .stat.r { border-top-color: #C8372D; } .stat.a { border-top-color: #D99A1E; }
-.tag { display: inline-block; font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 999px; }
+.tag { display: inline-block; font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 999px; background: #E6ECF2; color: var(--navy); }
 .tag.r { background: #FDECEA; color: #8A1C13; } .tag.a { background: #FFF4D6; color: #6B5200; }
 
 /* Tables */
@@ -269,7 +269,44 @@ textarea.field { resize: vertical; min-height: 64px; font-family: inherit; }
 .optout-add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 200px) auto; gap: 8px; align-items: start; }
 .cbar .status.exported, .status.exported { background: #E3E8FB; color: #2C3E9B; }
 
+/* ===== Campaign management ===== */
+.stack { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.stat small { display: block; margin-top: 4px; font-size: 12px; color: var(--ink-2); }
+.stat.n { border-top-color: var(--navy-2); }
+.overview { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 14px 0 0; }
+.overview .stat b { font-size: 28px; line-height: 1.25; }
+.overview .stat span { font-weight: 500; color: var(--ink); }
+.hist-tools { margin: 12px 0 14px; }
+.hist-tools .search { flex-basis: 200px; min-width: 0; }
+#hSort { width: 170px; }
+#hTable th { position: relative; }
+.sel { font: inherit; padding: 9px 12px; border: 1px solid #B9C6D4; border-radius: 8px; background: #fff; color: var(--ink); cursor: pointer; }
+.sort { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; display: inline-flex; gap: 4px; }
+.sort:hover { color: var(--navy); }
+.sort span { width: 1em; }
+.tbl .cn { font-weight: 600; overflow-wrap: anywhere; }
+.tbl .nw { white-space: nowrap; }
+.tbl tfoot td { font-weight: 600; background: var(--row); border-bottom: 0; }
+.hv-head { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 14px; }
+.hv-head h2 { margin: 0; font-size: 20px; min-width: 0; overflow-wrap: anywhere; }
+.hv-actions { margin-left: auto; }
+.hv-note { margin: 0; }
+.hv-grid { margin-top: 0; }
+.hv-gap { margin-top: 12px; }
+.hv-mail { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
+#hvFrame { display: block; width: 100%; height: 260px; border: 0; }
+.hv-tests { border-left: 4px solid #D99A1E; }
+
 @media (max-width: 1100px) {
+  .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Compact history table, so every column fits; below that it scrolls and the View button stays in sight */
+  #hTable { overflow: visible; }
+  #hTable th, #hTable td { padding-left: 6px; padding-right: 6px; }
+  #hTable th { letter-spacing: 0; }
+  #hTable .sort span:empty { display: none; }
+  #hTable .actions .btn { padding: 7px 10px; }
+  #hTable .actions .btn span { display: none; }
+  #hTable .actions { position: sticky; right: 0; background: #fff; box-shadow: -8px 0 10px -8px rgba(15, 42, 74, .2); }
   .optout-add { grid-template-columns: minmax(0, 1fr); }
   .cgrid { grid-template-columns: minmax(0, 1fr); }
   .pcol { position: static; }
@@ -306,6 +343,15 @@ textarea.field { resize: vertical; min-height: 64px; font-family: inherit; }
   .tbl.keep { display: table; width: 100%; border: 1px solid var(--line); background: #fff; }
   .tbl.keep thead { display: table-header-group; }
   .tbl.keep tbody { display: table-row-group; }
+  .tbl.keep tfoot { display: table-footer-group; }
+  .hv-head .back { order: 0; width: 100%; }
+  #hSort { width: auto; }
+  #hTable .actions { position: static; box-shadow: none; padding-left: 0; }
+  #hTable td { padding: 3px 28px 3px 112px; }
+  #hTable .actions .btn { padding: 9px 16px; }
+  #hTable .actions .btn span { display: inline; }
+  .hv-actions { margin-left: 0; width: 100%; }
+  .hv-actions > * { flex: 1 1 auto; justify-content: center; }
   .tbl.keep th { white-space: normal; padding: 7px 10px; }
   .tbl.keep tr { display: table-row; border: 0; border-radius: 0; padding: 0; margin: 0; }
   .tbl.keep td { display: table-cell; width: auto; padding: 7px 10px; border-top: 1px solid var(--line); min-height: 0; }
