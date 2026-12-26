@@ -54,6 +54,24 @@ try {
     openMergo: async id => { await page.goto(`${URL_}#builder/${id}`); await page.waitForSelector('#bEdit:not([hidden])'); await page.click('[data-tab="mergo"]'); await page.waitForFunction(() => document.querySelector('#mgRows')); },
   });
 
+  /** Visible text below WCAG AA contrast (4.5, or 3 for large text). Disabled controls are exempt. */
+  const lowContrast = page => page.evaluate(() => {
+    const rgb = c => { const v = c.match(/[\d.]+/g).map(Number); return v.length > 3 ? v : [...v, 1]; };
+    const over = (t, b) => [0, 1, 2].map(i => t[i] * t[3] + b[i] * (1 - t[3]));
+    const lum = c => { const [r, g, b] = c.map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
+    const bad = new Set();
+    for (const e of document.querySelectorAll('body *')) {
+      if (!e.checkVisibility({ visibilityProperty: true }) || e.closest(':disabled') || e.matches('option, script, style')) continue;
+      if (![...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) continue;
+      const layers = [];
+      for (let p = e; p; p = p.parentElement) { const b = rgb(getComputedStyle(p).backgroundColor); layers.push(b); if (b[3] === 1) break; }
+      const bg = layers.reduceRight((acc, l) => over(l, acc), [255, 255, 255]), s = getComputedStyle(e), size = parseFloat(s.fontSize);
+      const [x, y] = [lum(over(rgb(s.color), bg)), lum(bg)].sort((a, b) => b - a), ratio = (x + .05) / (y + .05);
+      if (ratio < (size >= 24 || (size >= 18.66 && s.fontWeight >= 700) ? 3 : 4.5)) bad.add(`${e.tagName}.${e.className} "${e.textContent.trim().slice(0, 25)}" ${ratio.toFixed(2)}`);
+    }
+    return [...bad].join('; ');
+  });
+
   console.log('Founder demonstration (docs/DEMO.md)');
   {
     const { ctx, page, text, num, camps, openMergo } = await fresh();
@@ -90,6 +108,11 @@ try {
     eq('5. the opted-out Candidate is left out', await num('#mgRows'), n - 1);
     check('5. with the reason', (await text('#mgSummary')).includes('parth.bose.31@example.com') && (await text('#mgSummary')).includes('Opted out'));
     await page.check('#mgConfirm');
+    await page.waitForTimeout(250);
+    eq('main button: readable contrast', await lowContrast(page), '');
+    await page.hover('#mgDownload');
+    await page.waitForTimeout(250);
+    eq('main button on hover: readable contrast', await lowContrast(page), '');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#mgDownload')]);
     await dl.saveAs(shot('demo-export.xlsx'));
     const rows = XLSX.utils.sheet_to_json(Object.values(XLSX.read(readFileSync(shot('demo-export.xlsx'))).Sheets)[0]);
@@ -117,6 +140,8 @@ try {
       const noScroll = async name => {
         const r = await page.evaluate(() => [document.documentElement.scrollWidth <= innerWidth, [...document.querySelectorAll('.scroll')].filter(e => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map(e => `${e.querySelector('table')?.id} +${e.scrollWidth - e.clientWidth}px`).join()]);
         check(`${size} ${name}: no sideways scrolling, no hidden columns`, r[0] && !r[1], r[1]);
+        const low = await lowContrast(page);
+        check(`${size} ${name}: readable contrast`, !low, low);
       };
       for (const [name, hash, ready_] of screens) {
         await page.goto('about:blank');

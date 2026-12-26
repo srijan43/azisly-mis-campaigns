@@ -1,6 +1,7 @@
 /* Starter email templates. Loading one copies its subject and body into the campaign,
    where they can be edited freely; the templates themselves never change.
-   Wording is deliberately general: no dates, fees or placement promises. */
+   Wording is deliberately general: no dates, fees, placement promises,
+   or claims that places are limited or reserved. */
 
 export const TEMPLATES = [
   {
@@ -39,8 +40,8 @@ export const TEMPLATES = [
     bodyHtml:
       '<p>Hi {{Name}},</p>' +
       '<p>We would like to invite you to an upcoming Azisly programme for {{Course}} students of the {{Passing Year}} batch.</p>' +
-      '<p>We have reserved a limited number of places for students from {{College}}. The programme is designed to fit alongside your studies.</p>' +
-      '<p><b>Reply YES to this email</b> to hold your place, and we will send you the schedule and next steps.</p>' +
+      '<p>We are inviting students from {{College}} to take part. The programme is designed to fit alongside your studies.</p>' +
+      '<p><b>Reply YES to this email</b> if you are interested, and we will send you the schedule and next steps.</p>' +
       '<p>We look forward to hearing from you.</p>' +
       '<p>Best regards,<br>The Azisly Team</p>' +
       '<p><i>You are receiving this email because you are part of the Azisly Candidate network. If you would rather not hear from us, reply with "unsubscribe".</i></p>',

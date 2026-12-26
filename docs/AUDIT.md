@@ -17,6 +17,11 @@ No email was sent during this audit.
 | 9 | Test campaigns were recognised by guessing. | A real campaign could be left out of the numbers. | Explicit Production and Test types. |
 | 10 | Layout: columns hidden on tablet and in the Recipients tab, clipped campaign names, missing headings and spacing, faint secondary buttons. | Harder to use. | Fixed at 1366, 1024, 820 and 390 px. |
 
+## Fixed after the audit
+
+- **Contrast:** main buttons use a darker coral. White text on them now meets the 4.5 to 1 guideline (WCAG AA), also on hover. Green ticks, the amber step number and small coral labels were corrected too. The browser tests check the text on every main screen at four sizes. Disabled controls are exempt.
+- **Template wording:** "Programme invitation" no longer says places are limited or reserved. A test stops such wording from coming back. Campaigns saved earlier keep their own text, so choose the template again in any old draft.
+
 ## Security
 
 - **XSS:** every place that writes HTML was reviewed. Values are escaped, and the email body is rebuilt from an allowlist of tags. Previews run in a frame with scripts off. A Content Security Policy now also blocks inline scripts and outside requests; tests confirm it.
@@ -33,7 +38,7 @@ Measured in Chromium on the development computer.
 | Browser storage | 5,242,675 characters for the whole app |
 | Size per Candidate / campaign recipient / exported recipient | about 254 / 174 / 310 characters |
 | Practical limits | about 20,000 Candidates, or 15,000 exported recipients, in total |
-| 5,000 Candidates: load / create a campaign for all | under 0.5 s / under 0.2 s |
+| 5,000 Candidates: load / create a campaign for all | under 0.5 s / about 0.3 s |
 | Bundle (compressed) | app 35 kB, styles 5 kB; the Excel part (157 kB) loads only when needed |
 
 ## Spam finding
@@ -48,8 +53,7 @@ In the live test on 24 December 2026, all 3 emails arrived, but **1 of 3 landed 
 ## Risks that remain
 
 1. **Browser storage is not encrypted and has no login.** Anyone using the same browser profile can read it. Do not load real Candidates on a shared computer. The MIS integration solves this.
-2. **The local `exports/` folder holds the real live-test addresses.** Git ignores it, but copying or zipping the project folder would include it. Remove it before sharing the folder.
+2. **The local `exports/` folder holds the real live-test addresses.** Git ignores it, but copying or zipping the project folder would include it. Share a clean copy instead; see [DEMO.md](DEMO.md#sharing-the-demo).
 3. **Opt-outs are added by hand** and exist only in one browser.
 4. **The app cannot stop someone sending the same spreadsheet twice in Mergo.** It warns, but Mergo is outside its control.
-5. **Coral buttons with white text** have a contrast of about 3.2 to 1; the accessibility guideline for this text size is 4.5 to 1. They match the MIS brand, so this was left for you to decide.
-6. **If this is ever hosted**, the server should also send `frame-ancestors 'none'`, which a page cannot set for itself.
+5. **If this is ever hosted**, the server should also send `frame-ancestors 'none'`, which a page cannot set for itself.

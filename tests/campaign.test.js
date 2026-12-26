@@ -71,6 +71,7 @@ test('templates load as copies; editing the campaign leaves the template unchang
 
 test('all three starter templates use only supported variables and pass the checklist', () => {
   assert.deepEqual(TEMPLATES.map(t => t.name), ['Programme introduction', 'Career opportunity', 'Programme invitation']);
+  for (const t of TEMPLATES) assert.doesNotMatch(`${t.subject} ${t.bodyHtml}`, /limited|reserved|your (place|seat|spot)|last chance|hurry|only \d+/i, `${t.name} makes no scarcity claim`);
   for (const t of TEMPLATES) {
     const a = analyseContent(t);
     assert.deepEqual(a.unsupported, [], t.id);

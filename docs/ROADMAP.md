@@ -7,7 +7,7 @@ From this prototype to a feature of the official Azisly MIS. Each step needs its
 1. **Sending domain.** Send from an Azisly domain account with SPF, DKIM and DMARC. Start with small batches and check inbox placement: 1 of 3 live-test emails went to Spam.
 2. **Consent.** Confirm that Candidates agreed to be contacted by email, and agree the opt-out wording and who processes the replies.
 3. **Mergo plan.** Confirm the plan and its limits. The free plan reportedly allows 30 emails per campaign.
-4. **Template wording.** Have the three templates approved. "Programme invitation" says places are limited and reserved, which must be true when it is sent.
+4. **Template wording.** Have the three templates approved, and confirm that every statement in them is true for the audience.
 
 ## Steps
 

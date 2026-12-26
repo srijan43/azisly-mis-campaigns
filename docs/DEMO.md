@@ -25,6 +25,14 @@ To run it again, close the Incognito window and start from step 2.
 | **4:20 What we learned** | **Campaign management** → **View campaign** on the live test. Read the blue note. | "All 3 arrived, but one went to Spam, even though Mergo said SENT. So before a real campaign we need a properly set up Azisly sending domain." |
 | **4:45 Close** | Back to the list. Cards show 4 total, 2 Exported, still 0 SENT. | "Tests never inflate the numbers. Next step is bringing this into the MIS." |
 
+## Sharing the demo
+
+Do not zip or copy the project folder: the local `exports/` folder holds the real test addresses. Make a clean copy, which holds only the committed files:
+
+```
+git archive --format=zip --output=../azisly-campaigns-demo.zip HEAD
+```
+
 ## Likely questions
 
 - **Can it send by itself?** No. Mergo has no public API, so the admin clicks Send in Mergo.
