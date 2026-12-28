@@ -17,11 +17,10 @@ Express and SQLite during development; PostgreSQL/Supabase can replace SQLite la
 
 | Phase | Deliverables | Emails | Status |
 |---|---|---|---|
-| D1. Foundation | Local server, admin sign-in, consent, approval, background worker, fake sender, statuses, duplicate prevention, Mergo lock | None | Built; waiting for review |
-| D2. Gmail | OAuth, encrypted token, Gmail sender | Authorised test recipients only | Needs approval |
-| D3. Tracking | Bounces, replies, one-click unsubscribe | Authorised test recipients only | Needs approval |
-| D4. Database and validation | Move to Supabase/PostgreSQL and MIS login, security review | Authorised test recipients only | Needs approval |
-| D5. Pilot | Small group with recorded consent | Real, small | Needs separate approval |
+| D1. Foundation | Local server, admin sign-in, consent, approval, background worker, fake sender, statuses, duplicate prevention, Mergo lock | None | Done (f676890) |
+| D2. Gmail and tracking | OAuth, encrypted token, Gmail sender, bounces, replies, unsubscribes; consent forms removed | Authorised test recipients only | Built; the real test needs the Google Cloud setup ([GMAIL-SETUP.md](GMAIL-SETUP.md)) |
+| D3. Production | Turn on production sending after the real test; start with a small group | Real | Needs separate approval |
+| D4. Database and validation | Move to Supabase/PostgreSQL and MIS login, security review | – | Needs approval |
 
 ## Open questions
 

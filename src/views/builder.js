@@ -35,10 +35,11 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
     optouts, storage,
     onOptOuts: set => { S.optOut = set; if (S.c) renderPreview(); },
   });
-  const direct = mountDirect({ api: directApi, getCampaign: () => S.c, flush, commit, optouts });
+  const direct = mountDirect({ api: directApi, getCampaign: () => S.c, flush, commit, optouts, onOptOuts: () => { if (S.c) mergo.render(); } });
 
   /* ================= routing ================= */
-  async function render(param) {
+  /** tab: opens this tab, for example after the Google sign-in. */
+  async function render(param, tab) {
     await flush();
     const h = loadAudienceHandoff(storage);
     if (h && h.candidateIds.length) {                    // "Create Campaign" on Audience: start a new draft
@@ -55,7 +56,10 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
         return;
       }
     }
-    if (param) await open(param);
+    if (param) {
+      await open(param);
+      if (tab && S.c) $(`.tabs [data-tab="${CSS.escape(tab)}"]`)?.click();
+    }
     else await showList();
   }
 
@@ -350,6 +354,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
     const notes = [];
     if (missing.length) notes.push(`${r.name} has no ${missing.join(', ')}${missing.every(t => c.fallbacks?.[t]) ? ': the fallback text is shown' : ''}.`);
     if (bad.length) notes.push(`Not supported: ${bad.join(', ')}.`);
+    if (isDirect(c)) notes.push('An Unsubscribe link is added at the end.');
     if (S.optOut?.has(String(r.email).trim().toLowerCase())) notes.push(`${r.name} is on the opt-out list and is left out of ${isDirect(c) ? 'Direct Email' : 'the Mergo spreadsheet'}.`);
     $('#pvNote').textContent = notes.join(' ');
   }
@@ -383,7 +388,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
     $('#cType').value = c.type;
     $('#cType').classList.toggle('test', isTestCampaign(c));
     $('#cType').disabled = isDirect(c);
-    $('#pvFrom').textContent = isDirect(c) ? 'Azisly, through Direct Email (simulated)' : 'Your Gmail account, sent through Mergo';
+    $('#pvFrom').textContent = isDirect(c) ? 'The connected Azisly mailbox, through Direct Email' : 'Your Gmail account, sent through Mergo';
   }
   function setLock() {
     const locked = isLocked(S.c);

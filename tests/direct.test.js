@@ -1,4 +1,4 @@
-/* Direct Email rules: sending method lock, consent, eligibility, statuses, email building, settings. */
+/* Direct Email rules: sending method lock, eligibility, statuses, email building, settings. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -7,16 +7,17 @@ import {
   lockToDirect, releaseDirect, isDirect, recordExport, backToDraft, setCampaignType, canExport, canExportLive, methodName, updateCampaign, migrateCampaign,
 } from '../src/domain/campaign.js';
 import { buildRecipientRows } from '../src/domain/mergo.js';
-import { MSG, canMove, checkConsentInput, consentProblem, eligibility, statusCounts } from '../src/domain/direct.js';
+import { MSG, canMove, eligibility, isExampleAddress, statusCounts } from '../src/domain/direct.js';
 import { renderHtml, renderText } from '../src/domain/personalise.js';
 import { createLocalCampaignStore } from '../src/services/campaigns/local.js';
 import { buildEmail } from '../server/email/message.js';
+import { toMime } from '../server/email/mime.js';
+import { GOOGLE } from '../server/google/mailbox.js';
 import { readConfig } from '../server/config.js';
 import { createFakeSender } from '../server/senders/fake.js';
 
-const NOW = '2026-12-28T10:00:00.000Z', TODAY = '2026-12-28';
+const NOW = '2026-12-28T10:00:00.000Z';
 const live = c => recordExport(c, { id: 'e1', kind: 'live', at: NOW, file: 'x.xlsx', rows: buildRecipientRows(c).rows, excluded: [] });
-const granted = { status: 'Granted', obtainedAt: '2026-11-01' };
 
 test('a campaign uses Mergo or Direct Email, never both', () => {
   const ready = readyCampaign();
@@ -61,33 +62,19 @@ test('the store refuses an old copy that would use both methods', async () => {
   await assert.rejects(store.save(lockToDirect(ready, NOW)), /other sending method/);
 });
 
-test('consent input: evidence, date and confirmation are required', () => {
-  const good = { source: 'placement', sourceName: 'Placement Cell', evidence: 'Letter 12', obtainedAt: '2026-11-01', confirmed: true };
-  assert.deepEqual(checkConsentInput(good, TODAY).value, { source: 'placement', sourceName: 'Placement Cell', evidence: 'Letter 12', obtainedAt: '2026-11-01' });
-  for (const [k, v] of [['source', 'friend'], ['source', '__proto__'], ['sourceName', ''], ['evidence', ' '], ['obtainedAt', ''], ['obtainedAt', '2026-02-31'], ['obtainedAt', '2026-12-29'], ['confirmed', false], ['confirmed', 'yes']]) {
-    assert.ok(checkConsentInput({ ...good, [k]: v }, TODAY).error, `${k}=${v}`);
-  }
-  assert.ok(checkConsentInput(null, TODAY).error);
-  assert.ok(checkConsentInput({ ...good, source: 'candidate', sourceName: '' }, TODAY).value);
-});
-
-test('consent record: missing, withdrawn and future ones do not allow an email', () => {
-  assert.equal(consentProblem(granted, TODAY), '');
-  assert.equal(consentProblem(null, TODAY), 'No consent recorded');
-  assert.equal(consentProblem({ ...granted, status: 'Withdrawn' }, TODAY), 'Consent withdrawn');
-  assert.ok(consentProblem({ ...granted, obtainedAt: '2027-01-01' }, TODAY));
-});
-
 test('eligibility gives one reason for everybody left out', () => {
-  const p = ALL.slice(0, 7).map(c => ({ ...c }));
+  const p = ALL.slice(0, 8).map(c => ({ ...c, email: c.email.replace('example.com', 'mail.internal') }));
   p[1].email = 'not-an-email';
   p[2].email = p[0].email.toUpperCase();
   p[3].phone = p[0].phone;
-  const consents = new Map(p.map(r => [r.email, granted]));
-  consents.delete(p[6].email);
-  const { eligible, excluded } = eligibility(p, { consents, suppressed: new Set([p[4].email]), alreadySent: new Set([p[5].email]), today: TODAY });
+  p[7].email = 'someone@example.com';
+  const rules = { suppressed: new Map([[p[4].email, 'Opt-out list'], [p[6].email, 'Bounced']]), alreadySent: new Set([p[5].email]) };
+  const { eligible, excluded } = eligibility(p, { ...rules, real: true });
   assert.deepEqual(eligible.map(r => r.email), [p[0].email]);
-  assert.deepEqual(excluded.map(e => e.reason), ['Invalid Mail ID', 'Duplicate Mail ID', 'Duplicate phone', 'Opted out', 'Already got this email in another campaign', 'No consent recorded']);
+  assert.deepEqual(excluded.map(e => e.reason), ['Invalid Mail ID', 'Duplicate Mail ID', 'Duplicate phone', 'Opted out', 'Already got this email in another campaign', 'Address bounced before', 'Example address, cannot receive email']);
+  assert.equal(eligibility(p, rules).eligible.length, 2);  // the fake sender may use example addresses
+  for (const e of ['a@example.com', 'a@x.example.org', 'a@b.test', 'a@b.invalid']) assert.ok(isExampleAddress(e), e);
+  for (const e of ['a@example.co', 'a@myexample.com', 'a@azisly.ai', 'a@example.com.in']) assert.ok(!isExampleAddress(e), e);
 });
 
 test('statuses: Unknown and finished emails can never be sent again', () => {
@@ -101,37 +88,61 @@ test('statuses: Unknown and finished emails can never be sent again', () => {
   assert.deepEqual([Object.keys(n).length, n.Accepted, n.Failed, n.Pending], [8, 2, 1, 0]);
 });
 
-test('the email equals the preview, and Candidate values cannot add markup or headers', () => {
-  const c = readyCampaign(), r = { ...c.recipients[0], college: '' };
-  const m = buildEmail({ content: c, recipient: r, to: r.email, from: 'Azisly <a@example.com>', key: 'k1' });
+const build = (c, r, extra = {}) => buildEmail({ content: c, recipient: r, to: r.email, fromName: 'Azisly', mailbox: 'team@azisly.internal', key: 'k1', ...extra });
+
+test('the email equals the preview plus an Unsubscribe link, and Candidate values cannot add markup or headers', () => {
+  const c = readyCampaign(), r = { ...c.recipients[0], college: '' }, m = build(c, r);
   assert.equal(m.subject, renderText(c.subject, r, c.fallbacks).text);
-  assert.equal(m.html, renderHtml(c.bodyHtml, r, c.fallbacks).html);
+  assert.ok(m.html.startsWith(renderHtml(c.bodyHtml, r, c.fallbacks).html));
+  assert.ok(m.html.endsWith('<a href="mailto:team@azisly.internal?subject=unsubscribe%20k1">Unsubscribe</a></p>'));
   assert.ok(m.text.includes('your college') && !m.text.includes('{{') && !/<[a-z]/i.test(m.text));
-  assert.deepEqual(m.headers, {});
-  const evil = buildEmail({ content: c, recipient: { ...r, name: 'A\r\nBcc: x@example.com', college: '<script>1</script>' }, to: r.email, from: 'a@example.com', key: 'k' });
+  assert.deepEqual(m.headers, { 'List-Unsubscribe': '<mailto:team@azisly.internal?subject=unsubscribe%20k1>' });
+  const evil = build(c, { ...r, name: 'A\r\nBcc: x@example.com', college: '<script>1</script>' });
   assert.ok(!/[\r\n]/.test(evil.subject));
   assert.ok(!evil.html.includes('<script'));
-  assert.throws(() => buildEmail({ content: { ...c, subject: '{{Phone}}' }, recipient: r, to: r.email, from: 'a', key: 'k' }), /Unsupported variable/);
-  assert.equal(buildEmail({ content: c, recipient: r, to: r.email, from: 'a', key: 'k', unsubscribeUrl: 'https://example.com/u' }).headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+  assert.throws(() => build({ ...c, subject: '{{Phone}}' }, r), /Unsupported variable/);
 });
 
-test('settings: production sending and real providers cannot be turned on; at most 3 test recipients', () => {
+test('MIME: UTF-8 subject, name and body arrive unchanged, and lines stay short', () => {
+  const c = readyCampaign(), long = 'नमस्ते 🎓 '.repeat(12).trim();
+  const mail = build({ ...c, subject: long, bodyHtml: '<p>Hi {{Name}} – ₹ 🎓</p>' }, c.recipients[0], { fromName: 'आज़िस्ली' }), raw = toMime(mail);
+  const decode = v => v.replace(/\r\n /g, '').replace(/=\?UTF-8\?B\?([^?]+)\?=/g, (_, b) => Buffer.from(b, 'base64').toString());
+  const head = raw.slice(0, raw.indexOf('\r\n\r\n')), get = k => decode(new RegExp(`^${k}: ((?:.|\\r\\n )*)`, 'm').exec(head)[1]);
+  assert.equal(get('Subject'), long);
+  assert.equal(get('From'), 'आज़िस्ली <team@azisly.internal>');
+  assert.equal(get('X-Azisly-Message'), 'k1');
+  const bodies = [...raw.matchAll(/base64\r\n\r\n([\s\S]*?)\r\n--/g)].map(m => Buffer.from(m[1], 'base64').toString());
+  assert.equal(bodies.length, 2);
+  assert.ok(bodies.every(b => b.includes('– ₹ 🎓')));
+  assert.ok(raw.split('\r\n').every(l => l.length <= 200 && !l.includes('\n')) && /^[\x00-\x7f]*$/.test(raw));
+  assert.throws(() => toMime({ ...mail, to: 'a@b.internal\r\nBcc: c@d.internal' }), /Invalid To/);
+});
+
+test('settings: production sending is off unless turned on; tests need real addresses; at most 3', () => {
   const d = readConfig({});
-  assert.deepEqual([d.provider, d.productionSending, d.testRecipients.length], ['fake', false, 0]);
-  assert.throws(() => readConfig({ DIRECT_PRODUCTION_SENDING: 'on' }), /must be off/);
-  assert.throws(() => readConfig({ DIRECT_PROVIDER: 'gmail' }), /not available/);
-  assert.equal(readConfig({ DIRECT_TEST_RECIPIENTS: 'a@example.com, B@example.com\nc@example.com a@example.com' }).testRecipients.length, 3);
-  assert.throws(() => readConfig({ DIRECT_TEST_RECIPIENTS: 'a@example.com,b@example.com,c@example.com,d@example.com' }), /at most 3/);
+  assert.deepEqual([d.provider, d.productionSending, d.testRecipients.length, d.batch, d.tickMs, d.dailyCap], ['gmail', false, 0, 1, 3000, 200]);
+  assert.equal(readConfig({ DIRECT_PRODUCTION_SENDING: 'on' }).productionSending, true);
+  assert.throws(() => readConfig({ DIRECT_PRODUCTION_SENDING: 'true' }), /on or off/);
+  assert.throws(() => readConfig({ DIRECT_PRODUCTION_SENDING: 'on', DIRECT_PROVIDER: 'fake' }), /must be off/);
+  assert.throws(() => readConfig({ DIRECT_PROVIDER: 'other' }), /gmail/);
+  assert.equal(readConfig({ DIRECT_TEST_RECIPIENTS: 'a@x.internal, B@x.internal\nc@x.internal a@x.internal' }).testRecipients.length, 3);
+  assert.throws(() => readConfig({ DIRECT_TEST_RECIPIENTS: 'a@x.internal,b@x.internal,c@x.internal,d@x.internal' }), /at most 3/);
+  assert.throws(() => readConfig({ DIRECT_TEST_RECIPIENTS: 'a@example.com' }), /example addresses/);
   assert.throws(() => readConfig({ DIRECT_TEST_RECIPIENTS: 'nope' }), /invalid/);
   assert.throws(() => readConfig({ DIRECT_DAILY_CAP: '0' }), /DIRECT_DAILY_CAP/);
+  assert.throws(() => readConfig({ DIRECT_PER_MINUTE: '60' }), /DIRECT_PER_MINUTE/);
+  assert.throws(() => readConfig({ GOOGLE_WORKSPACE_DOMAIN: 'gmail.com' }), /Workspace domain/);
+  assert.throws(() => readConfig({ DIRECT_TOKEN_KEY: 'short' }), /gmail:setup/);
 });
 
-test('the server has no code that can contact another computer', () => {
-  const files = readdirSync(new URL('../server/', import.meta.url), { recursive: true }).filter(f => f.endsWith('.js'));
-  assert.ok(files.length >= 10);
+test('only mailbox.js can contact another computer, and only Google', () => {
+  const files = readdirSync(new URL('../server/', import.meta.url), { recursive: true }).map(f => f.replaceAll('\\', '/')).filter(f => f.endsWith('.js'));
+  assert.ok(files.length >= 15);
   for (const f of files) {
-    const s = readFileSync(new URL(`../server/${f.replaceAll('\\', '/')}`, import.meta.url), 'utf8');
-    assert.ok(!/\bfetch\s*\(|from '(node:)?(https?|http2|net|tls|dgram|dns|child_process)'|nodemailer|googleapis/.test(s), f);
+    const s = readFileSync(new URL(`../server/${f}`, import.meta.url), 'utf8');
+    assert.ok(!/from '(node:)?(https?|http2|net|tls|dgram|dns|child_process)'|nodemailer/.test(s), f);
+    if (f !== 'google/mailbox.js') assert.ok(!/\bfetch\s*\(|https:\/\//.test(s), f);
   }
+  assert.ok(Object.values(GOOGLE).every(u => /^https:\/\/(accounts\.google|oauth2\.googleapis|gmail\.googleapis)\.com\//.test(u)));
   assert.equal(createFakeSender().simulated, true);
 });

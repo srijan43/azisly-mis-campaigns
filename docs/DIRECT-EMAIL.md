@@ -1,6 +1,6 @@
 # Direct Email
 
-A second way to send a campaign, next to Mergo. **Phase 1 only simulates:** a fake sender makes up every result, no email leaves the computer, and production sending cannot be turned on.
+Sends personalised campaign emails from the website, through one connected Google Workspace mailbox. Mergo stays available as the fallback. **Production sending is off:** real emails go only to the authorised test recipients until it is approved and turned on.
 
 ## Run it
 
@@ -8,78 +8,77 @@ Needs Node.js 22.13 or newer (it includes SQLite).
 
 ```bash
 npm install
-cp .env.example .env                        # optional: sets 3 fictional test recipients
-npm run admin:add -- admin@example.com      # shows a password once; run again for a new one
-npm run server                              # terminal 1
-npm run dev                                 # terminal 2, http://localhost:5174
+npm run gmail:setup                         # first time: follow GMAIL-SETUP.md
+npm run admin:add -- you@your-company.com   # shows a password once; run again for a new one
+npm run build && npm run server             # http://localhost:5190
 ```
 
-Open a **Ready** campaign, then the **Direct Email** tab: choose Direct Email, record consent, approve, test, start the simulation. Without the server only this tab is unavailable; Mergo works as before.
+For development, run `npm run server` and `npm run dev` side by side and open http://localhost:5174. Without the server only the Direct Email tab is unavailable; Mergo works as before.
 
 ## How it is built
 
 ```
-Page (src/)                       unchanged design; talks only to /api through src/services/direct.js
+Page (src/)                       talks only to /api through src/services/direct.js
    │
 server/app.js                     Express: sign-in, admin check, routes; listens on 127.0.0.1 only
-server/service.js                 the rules: submit, consent, approve, send, withdraw
+server/service.js                 the rules: submit, approve, test, send, withdraw
 server/worker.js                  background sending, limits, crash recovery, later news
-server/email/message.js           one personalised email, for any provider
-server/senders/fake.js            the only sender in Phase 1
-server/db/sqlite.js, schema.sql   all SQL
+server/email/                     message.js builds one email, mime.js turns it into an internet message
+server/senders/gmail.js           Gmail: send, find, bounces, replies, unsubscribes
+server/senders/fake.js            made-up results, for automated tests only (DIRECT_PROVIDER=fake)
+server/google/mailbox.js          OAuth and Gmail API calls; the only file that contacts another computer
+server/db/                        all SQL; numbered files upgrade an existing database
 src/domain/direct.js              rules shared by page and server
 ```
 
 - **Another database:** write a module with the same async functions as `server/db/sqlite.js`. Each one is a complete atomic step. The page does not change.
-- **Another provider:** write a sender with `name`, `simulated`, `send`, `find` and `events` (described in `server/senders/fake.js`).
+- **Another provider:** write a sender with the functions listed in `server/senders/fake.js`.
 - **Another login:** replace `server/auth.js`. The rest only uses `{ id, email, isAdmin }`.
 
 ## Rules
 
 | Rule | How it is kept |
 |---|---|
-| Mergo or Direct Email, never both | Choosing Direct Email locks Mergo. A downloaded recipient spreadsheet locks Direct Email. **Withdraw** gives the campaign back, but never after a real send. |
+| Production sending | Needs `DIRECT_PRODUCTION_SENDING=on` **and** a real test that an admin confirmed for this mailbox. The setting is checked again before every email. |
+| Test recipients | At most 3, set only in the server's `.env`. |
+| Mergo or Direct Email, never both | Choosing Direct Email locks Mergo; a downloaded recipient spreadsheet locks Direct Email. **Withdraw** gives the campaign back, but never after a real send. |
 | Only admins | Every route except sign-in needs an admin session. One admin can approve and send. |
-| Approval | Covers the exact content and people, by hash. Any change needs a new approval. |
-| Consent | Needs a source, evidence, a date and a confirmation. Candidates without it are left out. A withdrawal is not undone by a later college record. |
-| Opt-outs | The browser's list is copied to the server before every approval and send. The server never removes anybody by itself. |
-| No duplicates | One run per campaign, one row per Mail ID, unique in the database. People who got the same content in another campaign are left out. |
-| Checked for every email | Consent, opt-out, duplicates and the production gate are checked again just before each send. |
-| Test recipients | At most 3, set only in the server's `.env`. Test runs need no Candidate consent, because no Candidate gets them. |
-| Daily limit | `DIRECT_DAILY_CAP`, 500 by default, over the last 24 hours. The rest waits. |
+| Approval | The admin confirms that Azisly may email these Candidates. It covers the exact mailbox, content and people. Any change needs a new approval. It is recorded with the user and time. |
+| Who is left out | Invalid, duplicate and example addresses, opt-outs, addresses that bounced as wrong, and people who got the same content in another campaign. |
+| Opt-outs | Every email has an Unsubscribe link and header. Those requests and "unsubscribe" replies are found in the mailbox about once a minute and added to the opt-out list, for Mergo too. Checked again before every email. |
+| No duplicates | One real run per campaign and one row per Mail ID, unique in the database. A send without a clear answer is never repeated. |
+| Limits | `DIRECT_DAILY_CAP` (200) in 24 hours and `DIRECT_PER_MINUTE` (20). When Gmail reports its own limit, sending pauses until the time Gmail gives. |
+
+There are no consent forms or document uploads. Azisly is still responsible for having the right to email these Candidates: Google's [use policy](https://workspace.google.com/intl/en/terms/use_policy/) forbids unsolicited mass email and allows suspending the account.
 
 ## Statuses
 
 | Status | Meaning |
 |---|---|
-| Pending | Waiting, or busy at the provider and tried again (3 tries at most) |
-| Sending | Being handed to the provider |
-| Accepted | The provider took it. **Not proof that it reached the inbox.** |
+| Pending | Waiting, or to be tried again |
+| Sending | Being handed to Gmail |
+| Accepted | Gmail took it and gave a message ID. **Not proof that it reached the inbox.** |
 | Failed | Surely not sent; the reason is shown |
-| Unknown | It may have been sent, for example after a crash or timeout. **Never sent again automatically.** "Check with provider" looks for it. |
-| Bounced, Replied, Unsubscribed | Later news from the provider |
+| Unknown | It may have been sent, for example after a lost connection. **Never sent again automatically.** The server looks for it in the Sent folder for a day. |
+| Bounced | A delivery report said it failed |
+| Replied | A person answered. Automatic replies don't count. |
+| Unsubscribed | Used the link, or asked by reply |
 
-Simulated results are marked in the database, in the API and on every row. A simulated unsubscribe never affects real sending or Mergo.
+Gmail does not report delivery to the inbox, spam placement or opens, so the app does not show them.
 
-## Limits of Phase 1
+## Credentials
 
-- Campaigns still live in the browser; the server holds a copy of the submitted ones. The lock between Mergo and Direct Email therefore protects one browser. Copying a spreadsheet elsewhere is outside its control.
-- A campaign locked to Direct Email can only go back to Mergo while the server runs.
-- There is no public unsubscribe page, so no unsubscribe headers are added yet.
-- The database file is not encrypted. It is in `server/data/`, which Git ignores. Use fictional data only.
-- `node:sqlite` is still marked experimental in Node 24 and prints a warning.
-- Consent that was withdrawn cannot be granted again in the app.
+- The client secret and the token key are only in `.env`, which Git ignores and the development server refuses to serve.
+- The Gmail sign-in (refresh token) is stored encrypted with AES-256-GCM. Access tokens are only in memory.
+- The page gets the mailbox address and its state, never a secret. The text of replies is not stored.
+- **Disconnect** deletes the sign-in here and ends it at Google.
+- Anyone who can read both `.env` and `server/data/` on this computer can use the mailbox. Protect the Windows account.
 
-## Phase 2: Gmail (not started, needs approval)
+## Limits
 
-- **Scopes:** `gmail.send`, and `gmail.readonly` for bounces, replies and checking Unknown emails. The second can read the whole mailbox, so use a dedicated one.
-- **OAuth:** the server does the whole exchange, with `state` and PKCE. The refresh token is stored encrypted (AES-256-GCM). The key and client secret stay in the server's environment, outside the database, the page and Git.
-- **Production sending stays off.** Only the authorised test recipients can be reached: `sendingProblem()` in `server/service.js` already refuses the rest for a real sender.
-
-Needed first:
-
-1. A Google Cloud project owned by the Azisly Workspace organisation, with the Gmail API on and the OAuth app set to **Internal**.
-2. A dedicated sender mailbox. SPF, DKIM and DMARC for its domain.
-3. A Web application OAuth client. Put its secret in `.env` yourself; never in chat or Git.
-4. Up to 3 real test addresses whose owners agreed, in `.env`.
-5. Before any Candidate is emailed: written confirmation from each college or placement department that its Candidates agreed to receive email from Azisly.
+- The server must be running to send and to notice unsubscribes, bounces and replies.
+- Campaigns still live in the browser; the server holds a copy of the submitted ones. The lock between Mergo and Direct Email protects one browser.
+- Candidate data in the database is not encrypted.
+- The Unsubscribe link opens an email. One-click unsubscribe needs a public web address; Google requires it for senders of more than 5,000 emails a day to Gmail.
+- Finding an Unknown email relies on Gmail keeping our own header in the Sent copy, which Google does not document. If it does not, the email stays Unknown; it is still never sent twice.
+- `node:sqlite` is still marked experimental in Node 24.

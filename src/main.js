@@ -41,7 +41,7 @@ const history = mountHistory({ campaigns, navigate, loadDemo });
 
 let current = null;
 function route() {
-  const [name, param] = location.hash.slice(1).split('/');
+  const [name, param, tab] = location.hash.slice(1).split('/');
   const page = Object.hasOwn(PAGES, name) ? name : 'audience';
   if (current === 'builder' && page !== 'builder') builder.flush();
   current = page;
@@ -51,7 +51,7 @@ function route() {
   nav.scrollLeft = $('[aria-current]', nav).offsetLeft - nav.offsetLeft;
   $('#pageTitle').textContent = PAGES[page];
   document.title = `${PAGES[page]} · Azisly MIS Campaigns`;
-  if (page === 'builder') builder.render(param ? decodeURIComponent(param) : null);
+  if (page === 'builder') builder.render(param ? decodeURIComponent(param) : null, tab);
   if (page === 'audience') audience.reload();
   if (page === 'history') history.render(param ? decodeURIComponent(param) : null);
 }

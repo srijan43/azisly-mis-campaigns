@@ -5,7 +5,7 @@ import { TYPE, LIMITS, STATUS, validateCampaign, snapshotRecipient } from '../sr
 import { sanitizeHtml } from '../src/domain/sanitize.js';
 import { normaliseTags } from '../src/domain/personalise.js';
 import { isMailId, normEmail } from '../src/domain/mergo.js';
-import { KIND, MSG, RUN, checkConsentInput, eligibility, statusCounts } from '../src/domain/direct.js';
+import { KIND, MSG, RUN, eligibility, statusCounts } from '../src/domain/direct.js';
 import { ConflictError } from './db/errors.js';
 import { SCENARIOS } from './senders/fake.js';
 
@@ -33,9 +33,9 @@ export function sendingProblem({ message, sender, config }) {
   return sender.simulated || config.productionSending === true ? '' : 'Production sending is off';
 }
 
-export function createService({ repo, sender, config, clock = () => new Date() }) {
+export function createService({ repo, sender, mailbox = null, config, clock = () => new Date() }) {
   const now = () => clock().toISOString();
-  const today = () => now().slice(0, 10);
+  const senderState = async () => await sender.state?.() ?? { connected: true, canSend: true, account: '' };
 
   async function load(id) {
     const c = ID.test(String(id)) ? await repo.getCampaign(id) : null;
@@ -43,12 +43,11 @@ export function createService({ repo, sender, config, clock = () => new Date() }
     return c;
   }
   async function check(c) {
-    const [consents, suppressed, alreadySent] = await Promise.all([
-      repo.consentsFor(c.recipients.map(r => r.email)), repo.suppressedEmails(sender.simulated), repo.alreadySent(c.contentHash, c.id, sender.simulated)]);
-    const e = eligibility(c.recipients, { consents, suppressed, alreadySent, today: today() });
-    // What an approval covers: this version, its exact content and the exact people who will get it.
-    const hash = sha([c.id, c.version, c.type, c.contentHash, e.eligible.map(r => [r.email, r.name, r.course, r.passing_year, r.college])]);
-    return { ...e, consents, hash };
+    const [suppressed, alreadySent, { account }] = await Promise.all([repo.suppressedEmails(sender.simulated), repo.alreadySent(c.contentHash, c.id, sender.simulated), senderState()]);
+    const e = eligibility(c.recipients, { suppressed, alreadySent, real: !sender.simulated });
+    // What an approval covers: the sending mailbox, this version, its exact content and the exact people who will get it.
+    const hash = sha([sender.name, account, c.id, c.version, c.type, c.contentHash, e.eligible.map(r => [r.email, r.name, r.course, r.passing_year, r.college])]);
+    return { ...e, hash };
   }
   const cleanOptOuts = list => {
     if (!Array.isArray(list) || list.length > 50_000) throw new Refusal(400, 'The opt-out list is missing.');
@@ -58,7 +57,13 @@ export function createService({ repo, sender, config, clock = () => new Date() }
 
   const api = {
     /** What the page may show about sending. */
-    settings: () => ({ provider: sender.name, simulated: sender.simulated, productionSending: config.productionSending, testRecipients: config.testRecipients, dailyCap: config.dailyCap, scenarios: SCENARIOS }),
+    async settings() {
+      const s = await senderState();
+      return {
+        simulated: sender.simulated, productionSending: config.productionSending, testRecipients: config.testRecipients, dailyCap: config.dailyCap,
+        scenarios: sender.simulated ? SCENARIOS : {}, mailbox: await mailbox?.status() ?? null, pausedUntil: s.pausedUntil ?? null, pauseReason: s.reason ?? '',
+      };
+    },
 
     /** Takes over a Ready campaign. The content is sanitised and the whole checklist runs again. */
     async submit(user, id, input) {
@@ -92,16 +97,14 @@ export function createService({ repo, sender, config, clock = () => new Date() }
       for (const r of await repo.listRuns(id)) {
         const messages = await repo.listMessages(r.id);
         runs.push({
-          id: r.id, kind: r.kind, simulated: r.simulated, scenario: r.scenario, status: r.status, startedAt: r.startedAt, finishedAt: r.finishedAt, current: r.version === c.version, excluded: r.excluded,
+          id: r.id, kind: r.kind, account: r.account, simulated: r.simulated, scenario: r.scenario, status: r.status, startedAt: r.startedAt, finishedAt: r.finishedAt, current: r.version === c.version, excluded: r.excluded,
           counts: statusCounts(messages),
-          messages: messages.map(m => ({ id: m.id, email: m.email, name: m.recipient.name, status: m.status, detail: m.detail, attempts: m.attempts, updatedAt: m.updatedAt, simulated: m.simulated })),
+          messages: messages.map(m => ({ id: m.id, email: m.email, name: m.recipient.name, status: m.status, detail: m.detail, attempts: m.attempts, providerId: m.providerId, acceptedAt: m.acceptedAt, updatedAt: m.updatedAt, simulated: m.simulated })),
         });
       }
-      const missing = new Map();
-      for (const x of e.excluded) if (x.reason === 'No consent recorded') missing.set(x.college || '', (missing.get(x.college || '') || 0) + 1);
       return {
         id: c.id, name: c.name, type: c.type, subject: c.subject, recipients: c.recipients.length, submittedAt: c.submittedAt,
-        eligible: e.eligible.length, excluded: e.excluded, missingConsent: [...missing].map(([college, count]) => ({ college, count })).sort((a, b) => a.college.localeCompare(b.college)),
+        eligible: e.eligible.length, excluded: e.excluded,
         approvalHash: e.hash,
         approval: c.approval ? { at: c.approval.at, count: c.approval.count, valid: c.approval.hash === e.hash } : null,
         capLeft: Math.max(0, config.dailyCap - await repo.attemptsSince(new Date(clock().getTime() - 86_400_000).toISOString(), sender.simulated)),
@@ -109,11 +112,11 @@ export function createService({ repo, sender, config, clock = () => new Date() }
       };
     },
 
-    /** An admin confirms the exact people and content they were shown. */
+    /** An admin confirms that the exact people they were shown may be emailed, and approves the content. */
     async approve(user, id, input) {
       const c = await load(id), e = await check(c);
       if (c.type !== TYPE.PRODUCTION) throw new Refusal(409, 'A Test campaign only sends to the test recipients, so it needs no approval.');
-      if (!e.eligible.length) throw new Refusal(409, 'No recipient can get this email yet. Record consent first.');
+      if (!e.eligible.length) throw new Refusal(409, 'Nobody in this campaign can get this email.');
       if (input?.confirmed !== true) throw new Refusal(400, 'Confirm the recipients first.');
       if (input.approvalHash !== e.hash || input.count !== e.eligible.length) throw new Refusal(409, 'The recipients or content changed. Check them and confirm again.');
       await conflict(() => repo.approveCampaign(id, c.version, { hash: e.hash, count: e.eligible.length }, user.id, now()));
@@ -127,7 +130,9 @@ export function createService({ repo, sender, config, clock = () => new Date() }
       if (!ID.test(String(input.requestId ?? ''))) throw new Refusal(400, 'The request id is missing.');
       const scenario = sender.simulated ? input.scenario ?? 'accepted' : '';
       if (sender.simulated && !Object.hasOwn(SCENARIOS, scenario)) throw new Refusal(400, 'Unknown simulation.');
-      const base = { requestId: input.requestId, campaignId: id, version: c.version, kind, provider: sender.name, simulated: sender.simulated, scenario, contentHash: c.contentHash, subject: c.subject, bodyHtml: c.bodyHtml, fallbacks: c.fallbacks };
+      const { connected, account } = await senderState();
+      if (!connected) throw new Refusal(409, 'Connect the Gmail mailbox first.');
+      const base = { requestId: input.requestId, campaignId: id, version: c.version, kind, provider: sender.name, account, simulated: sender.simulated, scenario, contentHash: c.contentHash, subject: c.subject, bodyHtml: c.bodyHtml, fallbacks: c.fallbacks };
       if (kind === KIND.TEST) {
         const list = config.testRecipients;
         if (!list.length) throw new Refusal(409, 'No test recipients are set up on the server (DIRECT_TEST_RECIPIENTS).');
@@ -139,10 +144,11 @@ export function createService({ repo, sender, config, clock = () => new Date() }
       }
       if (c.type !== TYPE.PRODUCTION) throw new Refusal(409, 'A Test campaign can only send to the test recipients.');
       if (!sender.simulated && config.productionSending !== true) throw new Refusal(403, 'Production sending is off.');
+      if (!sender.simulated && !(await repo.getMailbox())?.verifiedAt) throw new Refusal(403, 'Send a real test and confirm that it arrived first.');
       if (!c.approval) throw new Refusal(409, 'Approve this campaign first.');
       const e = await check(c);
       if (c.approval.hash !== e.hash) throw new Refusal(409, 'The recipients changed after the approval. Check them and approve again.');
-      await conflict(() => repo.startRun({ ...base, approvalHash: e.hash, excluded: e.excluded.map(({ email, name, reason }) => ({ email, name, reason })) }, e.eligible.map(r => ({ email: r.email, recipient: r })), user.id, now()));
+      await conflict(() => repo.startRun({ ...base, approvalHash: e.hash, excluded: e.excluded }, e.eligible.map(r => ({ email: r.email, recipient: r })), user.id, now()));
       return api.view(id);
     },
 
@@ -162,29 +168,26 @@ export function createService({ repo, sender, config, clock = () => new Date() }
       const m = await repo.getMessage(String(messageId));
       if (!m || m.campaignId !== id || m.status !== MSG.UNKNOWN) throw new Refusal(409, 'Only an Unknown email can be checked.');
       if (m.simulated !== sender.simulated) throw new Refusal(409, 'This email was handled by another sender.');
-      const found = await sender.find(m);
-      if (found) await repo.moveMessage(m.id, MSG.ACCEPTED, { source: 'provider', at: now(), detail: m.simulated ? 'Simulated: found at the provider' : 'Found at the provider', providerId: found.providerId });
+      const run = await repo.getRun(m.runId), s = await senderState();
+      if (!s.connected || s.account !== run.account) throw new Refusal(409, 'Connect the mailbox that sent this email first.');
+      let found;
+      try { found = await sender.find(m); } catch { throw new Refusal(502, 'The provider did not answer. Try again later.'); }
+      if (found) await repo.moveMessage(m.id, MSG.ACCEPTED, { source: 'provider', at: now(), detail: m.simulated ? 'Simulated: found at the provider' : 'Found at the provider', providerId: found.providerId, threadId: found.threadId });
       return api.view(id);
     },
 
-    /** Records consent for campaign recipients of one college, for those who have none yet. */
-    async grantConsent(user, id, input) {
-      const c = await load(id), e = await check(c);
-      const v = checkConsentInput(input, today());
-      if (v.error) throw new Refusal(422, v.error);
-      const wanted = e.excluded.filter(x => x.reason === 'No consent recorded' && (input.college === null || (x.college || '') === input.college));
-      if (!wanted.length) throw new Refusal(409, 'No recipient of this group is waiting for consent.');
-      await repo.addConsents(wanted.map(x => ({ email: x.email, status: 'Granted', ...v.value })), user.id, now());
-      return api.view(id);
-    },
-    /** A Candidate withdrew their consent. Later bulk records from a college do not bring it back. */
-    async withdrawConsent(user, input) {
-      const email = normEmail(input?.email);
-      if (!isMailId(email)) throw new Refusal(422, 'Enter a valid Mail ID.');
-      await repo.addConsents([{ email, status: 'Withdrawn', source: 'candidate', sourceName: '', evidence: String(input.evidence ?? '').slice(0, 300), obtainedAt: today() }], user.id, now());
-    },
     /** Adds the page's opt-out list to the server's. It never removes anybody. */
     addOptOuts: (user, list) => repo.addSuppressions(cleanOptOuts(list), user.id, now()),
+    /** An admin saw the real test emails arrive. Production sending needs this, besides its own setting. */
+    async verifyTest(user, id, runId) {
+      await load(id);
+      const run = await repo.getRun(String(runId));
+      if (!run || run.campaignId !== id || run.kind !== KIND.TEST || run.simulated || run.status !== RUN.COMPLETED) throw new Refusal(409, 'Only a finished real test can be confirmed.');
+      const ok = [MSG.ACCEPTED, MSG.REPLIED, MSG.UNSUBSCRIBED];
+      if (!(await repo.listMessages(run.id)).every(m => ok.includes(m.status))) throw new Refusal(409, 'Not every test email was accepted. Fix the problem and test again.');
+      await conflict(() => repo.verifyMailbox(run.account, id, user.id, now()));
+      return api.view(id);
+    },
     listOptOuts: () => repo.listSuppressions(),
     removeOptOut: (user, email, simulated) => repo.removeSuppression(normEmail(email), simulated === true, user.id, now()),
   };

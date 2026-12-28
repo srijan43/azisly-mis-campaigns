@@ -11,7 +11,9 @@ import { FICTIONAL_CANDIDATES as ALL } from '../src/data/fictional-candidates.js
 
 export { ALL };
 export const TEST_INBOXES = ['test-inbox-a@example.com', 'test-inbox-b@example.com', 'test-inbox-c@example.com'];
-export const CONSENT = { college: null, source: 'college', sourceName: 'Fictional College', evidence: 'Fictional letter 1', obtainedAt: '2026-11-01', confirmed: true };
+/** .internal is reserved for private use, so these can never receive email either, but a real sender accepts them. */
+export const INTERNAL = ALL.map(c => ({ ...c, email: c.email.replace('example.com', 'mail.internal') }));
+export const INTERNAL_INBOXES = ['inbox-a@test.internal', 'inbox-b@test.internal', 'inbox-c@test.internal'];
 
 export function readyCampaign(id = 'c1', people = ALL.slice(0, 10), type = 'Production') {
   const t = '2026-12-28T09:00:00.000Z';
@@ -26,7 +28,7 @@ export const payload = (c, extra = {}) => ({
 export async function setup({ sender = createFakeSender(), config = {}, repo = openSqlite(':memory:') } = {}) {
   const time = { ms: Date.parse('2026-12-28T10:00:00.000Z') };
   const clock = () => new Date(time.ms);
-  const cfg = { ...readConfig({ DIRECT_TEST_RECIPIENTS: TEST_INBOXES.join(',') }), batch: 50, ...config };
+  const cfg = { ...readConfig({ DIRECT_PROVIDER: 'fake', DIRECT_TEST_RECIPIENTS: TEST_INBOXES.join(',') }), batch: 50, ...config };
   const user = { id: await repo.addUser({ email: 'admin@example.com', password: 'x', isAdmin: true, at: clock().toISOString() }) };
   const service = createService({ repo, sender, config: cfg, clock });
   const quiet = { error() {} };
@@ -35,10 +37,9 @@ export async function setup({ sender = createFakeSender(), config = {}, repo = o
   const t = {
     repo, sender, config: cfg, user, service, worker, clock, time,
     advance: ms => { time.ms += ms; },
-    /** Submits, records consent for everybody and approves. */
+    /** Submits and approves. */
     async approved(c = readyCampaign()) {
-      let v = await service.submit(user, c.id, payload(c));
-      if (v.missingConsent.length) v = await service.grantConsent(user, c.id, CONSENT);
+      const v = await service.submit(user, c.id, payload(c));
       return service.approve(user, c.id, { approvalHash: v.approvalHash, count: v.eligible, confirmed: true });
     },
     start: (id, kind = 'campaign', scenario = 'accepted') => service.send(user, id, { kind, scenario, requestId: `r${++n}` }),

@@ -331,7 +331,14 @@
               </form>
 
               <div class="stack" id="deMain" hidden>
-                <div class="notice warn" id="deMode"><b>Simulation only.</b> A fake sender makes up every result. No email leaves this computer, and production sending is off.</div>
+                <div class="notice warn" id="deMode"></div>
+
+                <div class="card" id="deMailbox" hidden>
+                  <div class="row between wrap"><h3>Gmail mailbox</h3><span id="deBoxBadge"></span></div>
+                  <p class="sub small" id="deBoxText"></p>
+                  <div class="notice err" id="deBoxErr" role="alert" hidden></div>
+                  <div class="row wrap gap8 de-gap"><button class="btn primary" type="button" id="deConnect">Connect Gmail</button><button class="btn outline" type="button" id="deDisconnect" hidden>Disconnect</button></div>
+                </div>
                 <div class="notice info" id="deMergo" hidden><b>This campaign uses Mergo.</b> Its recipient spreadsheet was already downloaded, so Direct Email is locked to prevent sending twice.</div>
                 <div class="notice info" id="deNotReady" hidden><b>Mark the campaign Ready first.</b> Finish the checklist on the <button class="link" type="button" data-goto="review">Review</button> tab.</div>
 
@@ -344,28 +351,8 @@
                 <div class="stack" id="deSteps" hidden>
                   <div class="notice warn" id="deTestOnly" hidden><b>Test campaign.</b> It can only send to the authorised test recipients.</div>
 
-                  <div class="card step" id="deConsentCard">
-                    <div class="step-h"><span class="num">2</span><div><h3>Consent</h3><p class="sub small">Getting Candidate data from a college or placement department is not consent by itself. Record who confirmed that the Candidates agreed to receive email from Azisly, and where the evidence is kept.</p></div></div>
-                    <div id="deConsentState"></div>
-                    <div id="deConsentForm">
-                      <div class="de-form">
-                        <div><label class="lbl small" for="deCollege">Recipients from</label><select class="sel" id="deCollege"></select></div>
-                        <div><label class="lbl small" for="deSource">Confirmed by</label><select class="sel" id="deSource"></select></div>
-                        <div><label class="lbl small" for="deSourceName">College or department name</label><input class="field" id="deSourceName" maxlength="160" autocomplete="off"></div>
-                        <div><label class="lbl small" for="deDate">Date the Candidates agreed</label><input class="field" id="deDate" type="date"></div>
-                        <div class="wide"><label class="lbl small" for="deEvidence">Evidence</label><input class="field" id="deEvidence" maxlength="300" placeholder="for example a letter or form reference" autocomplete="off"></div>
-                      </div>
-                      <label class="confirm"><input type="checkbox" id="deAgreed"> <span>These Candidates agreed to receive email from Azisly.</span></label>
-                      <button class="btn outline de-gap" type="button" id="deConsentSave">Record consent</button>
-                    </div>
-                    <details class="excl"><summary>A Candidate withdrew their consent</summary>
-                      <div class="row wrap gap8"><input class="field de-mail" id="deWithdrawMail" type="email" placeholder="Mail ID" aria-label="Mail ID of the Candidate" autocomplete="off"><button class="btn outline" type="button" id="deWithdrawBtn">Withdraw consent</button></div>
-                    </details>
-                    <details class="excl" id="deOptOuts"><summary>Direct Email opt-out list</summary><div id="deOptOutList"></div></details>
-                  </div>
-
                   <div class="card step" id="deApproveCard">
-                    <div class="step-h"><span class="num">3</span><div><h3>Confirm recipients and approve</h3><p class="sub small">The approval covers exactly this content and these people. If either changes, approve again.</p></div></div>
+                    <div class="step-h"><span class="num">2</span><div><h3>Confirm recipients and approve</h3><p class="sub small">Opted-out, duplicate and invalid addresses are left out. The approval covers exactly this content and these people. If either changes, approve again.</p></div></div>
                     <div class="stats" id="deCounts"></div>
                     <div id="deLeftOut"></div>
                     <label class="confirm"><input type="checkbox" id="deConfirm"> <span id="deConfirmText"></span></label>
@@ -375,13 +362,14 @@
                   <div class="card step test">
                     <div class="step-h"><span class="num">T</span><div><h3>Test (up to 3 recipients)</h3><p class="sub small">Only the authorised test recipients set on the server. Each one gets the email as one real recipient would.</p></div></div>
                     <div id="deTestList"></div>
-                    <button class="btn outline de-gap" type="button" id="deTest" disabled>Simulate test</button>
+                    <button class="btn outline de-gap" type="button" id="deTest" disabled>Send test</button>
+                    <div id="deVerify" class="de-gap" hidden><p class="small" id="deVerifyText"></p><button class="btn outline" type="button" id="deVerifyBtn">The test emails arrived</button></div>
                   </div>
 
                   <div class="card step" id="deSendCard">
-                    <div class="step-h"><span class="num">4</span><div><h3>Send</h3><p class="sub small">Runs in the background on the server. You can close this page.</p></div></div>
+                    <div class="step-h"><span class="num">3</span><div><h3>Send</h3><p class="sub small">Runs in the background on the server. You can close this page.</p></div></div>
                     <div class="de-form" id="deScenarioRow"><div class="wide"><label class="lbl small" for="deScenario">Results to simulate</label><select class="sel" id="deScenario"></select></div></div>
-                    <div class="row wrap gap8"><button class="btn primary" type="button" id="deSend" disabled>Start simulation</button><span class="small muted" id="deSendNote"></span></div>
+                    <div class="row wrap gap8"><button class="btn primary" type="button" id="deSend" disabled>Send campaign</button><span class="small muted" id="deSendNote"></span></div>
                   </div>
 
                   <div class="card" id="deRunsCard" hidden>
@@ -393,6 +381,13 @@
                     <div class="scroll de-gap"><table class="tbl small-tbl" id="deMessages"></table></div>
                     <div class="pager" id="dePager"></div>
                     <div id="deOlder"></div>
+                  </div>
+
+                  <div class="card">
+                    <h3>Opt-outs</h3>
+                    <p class="sub small">Never emailed, by Direct Email or Mergo. Every email has an Unsubscribe link; those requests and "unsubscribe" replies are added here by themselves. The opt-out list on the Mergo tab is included.</p>
+                    <div class="row wrap gap8 de-gap"><input class="field de-mail" id="deOptOutMail" type="email" placeholder="Mail ID" aria-label="Mail ID to add to the opt-out list" autocomplete="off"><button class="btn outline" type="button" id="deOptOutAdd">Add</button></div>
+                    <details class="excl" id="deOptOuts"><summary>Show the list</summary><div id="deOptOutList"></div></details>
                   </div>
                 </div>
               </div>

@@ -9,7 +9,9 @@ import { randomUUID } from 'node:crypto';
 import { canMove, MAY_HAVE_LEFT } from '../../src/domain/direct.js';
 import { ConflictError } from './errors.js';
 
-const SCHEMA = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
+const sql = f => readFileSync(new URL(f, import.meta.url), 'utf8');
+/** Applied in order; pragma user_version says how many a database already has. Never edit one that was released. */
+const MIGRATIONS = [sql('./schema.sql'), sql('./002-gmail.sql')];
 const LEFT = MAY_HAVE_LEFT.map(s => `'${s}'`).join(', ');
 const J = JSON.stringify;
 const isUnique = e => /UNIQUE constraint failed/.test(e?.message);
@@ -21,16 +23,15 @@ const toCampaign = r => r && ({
   submittedAt: r.submitted_at,
 });
 const toRun = r => r && ({
-  id: r.id, campaignId: r.campaign_id, version: r.version, kind: r.kind, provider: r.provider, simulated: !!r.simulated, scenario: r.scenario,
+  id: r.id, campaignId: r.campaign_id, version: r.version, kind: r.kind, provider: r.provider, account: r.account, simulated: !!r.simulated, scenario: r.scenario,
   status: r.status, contentHash: r.content_hash, subject: r.subject, bodyHtml: r.body_html, fallbacks: JSON.parse(r.fallbacks),
   excluded: JSON.parse(r.excluded), startedAt: r.started_at, finishedAt: r.finished_at,
 });
 const toMessage = r => r && ({
   id: r.id, runId: r.run_id, campaignId: r.campaign_id, kind: r.kind, simulated: !!r.simulated, contentHash: r.content_hash, seq: r.seq,
   email: r.email, recipient: JSON.parse(r.recipient), status: r.status, attempts: r.attempts, claim: r.claim, claimedAt: r.claimed_at,
-  providerId: r.provider_id, detail: r.detail, updatedAt: r.updated_at,
+  providerId: r.provider_id, threadId: r.thread_id, acceptedAt: r.accepted_at, detail: r.detail, updatedAt: r.updated_at,
 });
-const toConsent = r => ({ email: r.email, status: r.status, source: r.source, sourceName: r.source_name, evidence: r.evidence, obtainedAt: r.obtained_at, recordedAt: r.recorded_at });
 
 /** file: a path, or ':memory:' for tests. */
 export function openSqlite(file) {
@@ -38,8 +39,6 @@ export function openSqlite(file) {
   const db = new DatabaseSync(file);
   db.exec('pragma foreign_keys = on; pragma busy_timeout = 5000;');
   if (file !== ':memory:') db.exec('pragma journal_mode = wal;');
-  db.exec(SCHEMA);
-
   const cache = new Map();
   const q = sql => { if (!cache.has(sql)) cache.set(sql, db.prepare(sql)); return cache.get(sql); };
   const one = (sql, ...a) => q(sql).get(...a);
@@ -49,6 +48,7 @@ export function openSqlite(file) {
     db.exec('begin immediate');
     try { const v = work(); db.exec('commit'); return v; } catch (e) { db.exec('rollback'); throw e; }
   }
+  for (let v = one('pragma user_version').user_version; v < MIGRATIONS.length; v++) tx(() => { db.exec(MIGRATIONS[v]); db.exec(`pragma user_version = ${v + 1}`); });
   const log = (a, at) => run('insert into audit (user_id, action, campaign_id, detail, created_at) values (?, ?, ?, ?, ?)', a.userId, a.action, a.campaignId ?? null, a.detail ?? '', at);
   /** Completes a run once nothing in it waits or is being sent. */
   const finish = (runId, at) => run(`update runs set status = 'Completed', finished_at = ? where id = ? and status <> 'Completed'
@@ -122,21 +122,10 @@ export function openSqlite(file) {
       });
     },
 
-    /* ---------- consent and opt-outs ---------- */
-    /** Latest record per email. */
-    async consentsFor(emails) {
-      const rows = all('select c.* from consents c join json_each(?) j on j.value = c.email where c.id = (select max(id) from consents where email = c.email)', J([...emails]));
-      return new Map(rows.map(r => [r.email, toConsent(r)]));
-    },
-    async addConsents(records, userId, at) {
-      tx(() => {
-        for (const r of records) run('insert into consents (email, status, source, source_name, evidence, obtained_at, recorded_by, recorded_at) values (?, ?, ?, ?, ?, ?, ?, ?)', r.email, r.status, r.source, r.sourceName, r.evidence, r.obtainedAt, userId, at);
-        log({ userId, action: `consent ${records[0]?.status.toLowerCase()}`, detail: `${records.length} Candidates` }, at);
-      });
-    },
-    /** Emails that opted out. Simulated opt-outs count only when simulated is true. */
+    /* ---------- opt-outs ---------- */
+    /** Emails that must not be used, with the reason. Simulated ones count only when simulated is true. */
     async suppressedEmails(simulated) {
-      return new Set(all('select distinct email from suppressions where simulated <= ?', simulated ? 1 : 0).map(r => r.email));
+      return new Map(all('select email, reason from suppressions where simulated <= ? order by simulated desc', simulated ? 1 : 0).map(r => [r.email, r.reason]));
     },
     async listSuppressions() { return all('select email, simulated, reason, created_at from suppressions order by created_at desc, email').map(r => ({ email: r.email, simulated: !!r.simulated, reason: r.reason, at: r.created_at })); },
     async addSuppressions(list, userId, at) {
@@ -172,9 +161,9 @@ export function openSqlite(file) {
             throw new ConflictError('The campaign changed. Check it and approve again.');
           }
           const id = randomUUID(), sim = r.simulated ? 1 : 0;
-          run(`insert into runs (id, request_id, campaign_id, version, kind, provider, simulated, scenario, status, content_hash, subject, body_html, fallbacks, excluded, started_by, started_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, 'Sending', ?, ?, ?, ?, ?, ?, ?)`,
-          id, r.requestId, r.campaignId, r.version, r.kind, r.provider, sim, r.scenario, r.contentHash, r.subject, r.bodyHtml, J(r.fallbacks), J(r.excluded), userId, at);
+          run(`insert into runs (id, request_id, campaign_id, version, kind, provider, account, simulated, scenario, status, content_hash, subject, body_html, fallbacks, excluded, started_by, started_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Sending', ?, ?, ?, ?, ?, ?, ?)`,
+          id, r.requestId, r.campaignId, r.version, r.kind, r.provider, r.account, sim, r.scenario, r.contentHash, r.subject, r.bodyHtml, J(r.fallbacks), J(r.excluded), userId, at);
           recipients.forEach((p, i) => run(`insert into messages (id, run_id, campaign_id, kind, simulated, content_hash, seq, email, recipient, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             randomUUID(), id, r.campaignId, r.kind, sim, r.contentHash, i, p.email, J(p.recipient), at));
           log({ userId, action: `start ${r.kind}`, campaignId: r.campaignId, detail: `${recipients.length} recipients, ${r.provider}` }, at);
@@ -203,13 +192,13 @@ export function openSqlite(file) {
     /* ---------- worker ---------- */
     /**
      * Takes the next waiting message and marks it Sending, in one step, so two workers never take the same one.
-     * Only messages of runs made for this provider are taken: a simulated run can never reach a real one.
+     * Only messages of runs made for this provider and mailbox are taken: a simulated run can never reach a real one.
      */
-    async claimNext({ provider, simulated, claim, at }) {
+    async claimNext({ provider, account = '', simulated, claim, at }) {
       return tx(() => {
         const m = one(`select m.id from messages m join runs r on r.id = m.run_id join campaigns c on c.id = m.campaign_id
-          where m.status = 'Pending' and m.not_before <= ? and r.status = 'Sending' and r.provider = ? and r.simulated = ? and c.state = 'Active'
-          order by r.started_at, m.seq limit 1`, at, provider, simulated ? 1 : 0);
+          where m.status = 'Pending' and m.not_before <= ? and r.status = 'Sending' and r.provider = ? and r.account = ? and r.simulated = ? and c.state = 'Active'
+          order by r.started_at, m.seq limit 1`, at, provider, account, simulated ? 1 : 0);
         if (!m) return null;
         run(`update messages set status = 'Sending', claim = ?, claimed_at = ?, attempts = attempts + 1, updated_at = ? where id = ?`, claim, at, at, m.id);
         run(`insert into events (message_id, from_status, to_status, source, simulated, created_at) values (?, 'Pending', 'Sending', 'worker', ?, ?)`, m.id, simulated ? 1 : 0, at);
@@ -219,15 +208,18 @@ export function openSqlite(file) {
     /**
      * Moves a message to another status if the rules allow it, and records the event. Returns true when it moved.
      * claim: only the worker that holds the message may finish it. eventKey: the same provider event counts once.
+     * refund: the try did not count (nothing was sent). badAddress: a bounce that will repeat, so the address is blocked.
      */
-    async moveMessage(id, to, { source, at, detail = '', providerId = null, eventKey = null, claim = null, notBefore = '' }) {
+    async moveMessage(id, to, { source, at, detail = '', providerId = null, threadId = null, eventKey = null, claim = null, notBefore = '', refund = false, badAddress = false }) {
       return tx(() => {
         const m = one('select * from messages where id = ?', id);
         if (!m || !canMove(m.status, to) || (claim && m.claim !== claim)) return false;
         if (eventKey && one('select 1 from events where event_key = ?', eventKey)) return false;
-        run('update messages set status = ?, detail = ?, provider_id = coalesce(?, provider_id), not_before = ?, updated_at = ? where id = ?', to, detail, providerId, notBefore, at, id);
+        run('update messages set status = ?, detail = ?, provider_id = coalesce(?, provider_id), thread_id = coalesce(?, thread_id), accepted_at = coalesce(accepted_at, ?), not_before = ?, updated_at = ? where id = ?', to, detail, providerId, threadId, to === 'Accepted' ? at : null, notBefore, at, id);
+        if (refund) run('update messages set attempts = attempts - 1, claimed_at = null where id = ?', id);
         run('insert into events (message_id, event_key, from_status, to_status, source, simulated, detail, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)', id, eventKey, m.status, to, source, m.simulated, detail, at);
         if (to === 'Unsubscribed') run('insert into suppressions (email, simulated, reason, created_at) values (?, ?, ?, ?) on conflict do nothing', m.email, m.simulated, m.simulated ? 'Simulated unsubscribe' : 'Unsubscribed', at);
+        if (to === 'Bounced' && badAddress) run('insert into suppressions (email, simulated, reason, created_at) values (?, ?, ?, ?) on conflict do nothing', m.email, m.simulated, 'Bounced', at);
         finish(m.run_id, at);
         return true;
       });
@@ -236,10 +228,43 @@ export function openSqlite(file) {
     async staleSending(before) { return all(`select * from messages where status = 'Sending' and claimed_at < ?`, before).map(toMessage); },
     /** Sends tried since a moment, for the daily cap. */
     async attemptsSince(since, simulated) { return one('select count(*) n from messages where claimed_at >= ? and simulated = ?', since, simulated ? 1 : 0).n; },
-    /** Messages of this provider that can still get a bounce, reply or unsubscribe. */
-    async trackable(provider) {
-      return all(`select m.*, r.scenario from messages m join runs r on r.id = m.run_id where r.provider = ? and m.status in ('Accepted', 'Replied', 'Unknown')`, provider).map(r => ({ ...toMessage(r), scenario: r.scenario }));
+    /** Messages of this mailbox, sent since a moment, that can still get a bounce, reply or unsubscribe. */
+    async trackable(provider, account, since) {
+      return all(`select m.*, r.scenario from messages m join runs r on r.id = m.run_id where r.provider = ? and r.account = ? and m.claimed_at >= ? and m.status in ('Accepted', 'Replied', 'Unknown')`, provider, account, since).map(r => ({ ...toMessage(r), scenario: r.scenario }));
     },
+
+    /* ---------- mailbox ---------- */
+    async getMailbox() {
+      const r = one('select * from mailbox where id = 1');
+      return r ? { email: r.email, refreshToken: r.refresh_token, state: r.state, error: r.error, connectedAt: r.connected_at, verifiedAt: r.verified_at, newsCursor: r.news_cursor } : null;
+    },
+    /** Connects a mailbox. The same mailbox keeps its verification; another one starts without. */
+    async saveMailbox({ email, refreshToken }, userId, at) {
+      tx(() => {
+        const old = one('select email from mailbox where id = 1');
+        if (old && old.email !== email) {
+          if (one(`select 1 from runs where provider = 'gmail' and status = 'Sending'`)) throw new ConflictError('A campaign is still sending from the other mailbox.');
+          run('delete from mailbox');
+        }
+        run(`insert into mailbox (id, email, refresh_token, state, connected_by, connected_at) values (1, ?, ?, 'Connected', ?, ?)
+          on conflict (id) do update set refresh_token = excluded.refresh_token, state = 'Connected', error = '', connected_by = excluded.connected_by, connected_at = excluded.connected_at`, email, refreshToken, userId, at);
+        log({ userId, action: 'connect mailbox', detail: email }, at);
+      });
+    },
+    async setMailboxState(email, state, error) { run('update mailbox set state = ?, error = ? where email = ?', state, error, email); },
+    async removeMailbox(userId, at) {
+      tx(() => {
+        if (one(`select 1 from runs where provider = 'gmail' and status = 'Sending'`)) throw new ConflictError('A campaign is still sending. Stop it first.');
+        if (run('delete from mailbox')) log({ userId, action: 'disconnect mailbox' }, at);
+      });
+    },
+    async verifyMailbox(email, campaignId, userId, at) {
+      tx(() => {
+        if (!run('update mailbox set verified_at = ?, verified_by = ? where email = ?', at, userId, email)) throw new ConflictError('The mailbox changed. Run the test again.');
+        log({ userId, action: 'verify test', campaignId, detail: email }, at);
+      });
+    },
+    async setNewsCursor(email, cursor) { run('update mailbox set news_cursor = ? where email = ?', cursor, email); },
     async listAudit(campaignId) { return all('select action, detail, created_at from audit where campaign_id = ? order by id', campaignId).map(a => ({ action: a.action, detail: a.detail, at: a.created_at })); },
   };
 }

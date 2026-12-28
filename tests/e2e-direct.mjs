@@ -80,20 +80,17 @@ try {
   await page.waitForSelector('#deSteps:not([hidden])');
   eq('campaign locked to Direct Email', (await camp('big')).channel, 'direct');
   check('Back to Draft and type are locked', await page.isHidden('#toDraft') && await page.isDisabled('#cType'));
-  eq('nobody may get it without consent', await num('#deEligible'), 0);
+  eq('19 of 20 can get it', await num('#deEligible'), 19);
   check('approval disabled', await page.isDisabled('#deApprove') && await page.isDisabled('#deSend'));
   await page.click('[data-tab="mergo"]');
   check('Mergo is locked, with the reason', await page.isVisible('#mgDirect') && await page.isHidden('#mgNotReady') && await page.isDisabled('#mgConfirm') && await page.isDisabled('#mgDownload') && await page.isDisabled('#mgTestDownload'));
   await page.click('#mgDirect [data-goto]');
   eq('link goes to the Direct Email tab', await page.getAttribute('[data-tab="direct"]', 'aria-selected'), 'true');
 
-  console.log('Consent and approval');
-  await page.selectOption('#deSource', 'placement'); await page.fill('#deSourceName', 'Fictional Placement Cell'); await page.fill('#deDate', '2026-11-01'); await page.fill('#deEvidence', 'Fictional letter 7');
-  await page.click('#deConsentSave');
-  await until(() => /Confirm that these Candidates agreed/.test(document.querySelector('#toast').textContent));
-  await page.check('#deAgreed'); await page.click('#deConsentSave');
-  await until(() => document.querySelector('#deEligible').textContent === '19');
+  console.log('Approval');
   check('opted-out Candidate is left out', (await text('#deLeftOut')).includes('Opted out 1'));
+  eq('no consent forms', await page.locator('[id^="deConsent"], #deEvidence').count(), 0);
+  check('no Gmail card with the fake sender', await page.isHidden('#deMailbox'));
   check('approve needs the confirmation', await page.isDisabled('#deApprove'));
   await page.check('#deConfirm'); await page.click('#deApprove');
   await until(() => document.querySelector('#deApproval .tag.g'));

@@ -1,17 +1,16 @@
-/* The fake sender: it makes up results and never opens a network connection.
+import { SendError } from './errors.js';
 
-   Every sender has the same interface, so Gmail can be added later without changing the worker:
+/* The fake sender, for automated tests only: it makes up results and never opens a network connection.
+
+   Every sender has the same interface, so the worker does not know which one it uses:
      name, simulated
-     send(email, context)      resolves to { providerId } when the provider took the email;
-                               throws SendError 'rejected' (surely not sent), 'retry' (surely not sent, try later)
-                               or 'unknown' (may have been sent). Any other error counts as unknown.
-     find(message)             { providerId } when the provider has the email, else null
-     events(messages)          later news: [{ messageId, key, to: 'Bounced' | 'Replied' | 'Unsubscribed', detail }]
+     state()                   { connected, canSend, account }; leave it out when always ready
+     send(email, context)      resolves to { providerId, threadId } when the provider took the email;
+                               throws SendError (errors.js). Any other error counts as unknown.
+     find(message)             { providerId, threadId } when the provider has the email, else null
+     events(messages)          later news: [{ messageId, key, to: 'Bounced' | 'Replied' | 'Unsubscribed' | 'Accepted', detail }]
+     confirmEvents()           optional: the news was stored
    context: { message, scenario }. scenario is only used here. */
-export class SendError extends Error {
-  constructor(outcome, message) { super(message); this.outcome = outcome; }
-}
-
 export const SCENARIOS = { accepted: 'Every email is accepted', mixed: 'Mixed results: every status appears' };
 const MIXED = ['accept', 'reject', 'unknown', 'bounce', 'reply', 'unsubscribe', 'retry', 'accept', 'accept', 'accept'];
 const outcome = (scenario, m) => (scenario === 'mixed' ? MIXED[m.seq % MIXED.length] : 'accept');

@@ -10,3 +10,6 @@ playwright-report/
 exports/
 # Direct Email database: holds Candidate data and password hashes
 server/data/
+
+# Google client secret files, if downloaded here by mistake
+client_secret*.json

@@ -1,4 +1,4 @@
-/* Direct Email rules shared by the page and the server: recipient statuses, consent and who is left out.
+/* Direct Email rules shared by the page and the server: recipient statuses and who is left out.
    Pure: no DOM, no network, no database. The server is the authority; the page only shows its answers. */
 import { isMailId, isFormulaLike, normEmail } from './mergo.js';
 
@@ -31,56 +31,27 @@ export function statusCounts(messages) {
   return out;
 }
 
-/* ---------------- consent ---------------- */
-
-/** Who passed on the Candidate's agreement. */
-export const CONSENT_SOURCES = { college: 'College', placement: 'Placement department', candidate: 'Candidate directly' };
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const isDay = v => DAY.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
-
-/**
- * Checks a consent record before it is saved. Receiving Candidate data from a college is not consent by
- * itself, so evidence and an explicit confirmation that the Candidates agreed are required.
- * Returns { value } or { error }. today: 'YYYY-MM-DD'.
- */
-export function checkConsentInput(input, today) {
-  const text = k => String(input?.[k] ?? '').trim();
-  const source = text('source'), sourceName = text('sourceName'), evidence = text('evidence'), obtainedAt = text('obtainedAt');
-  if (!Object.hasOwn(CONSENT_SOURCES, source)) return { error: 'Choose who confirmed the consent.' };
-  if (source !== 'candidate' && sourceName.length < 2) return { error: 'Enter the name of the college or placement department.' };
-  if (evidence.length < 3) return { error: 'Enter where the evidence is kept, for example a letter or form reference.' };
-  if (!isDay(obtainedAt)) return { error: 'Enter the date the Candidates agreed.' };
-  if (obtainedAt > today) return { error: 'The consent date is in the future.' };
-  if (input?.confirmed !== true) return { error: 'Confirm that these Candidates agreed to receive email from Azisly.' };
-  return { value: { source, sourceName: sourceName.slice(0, 160), evidence: evidence.slice(0, 300), obtainedAt } };
-}
-
-/** Why this consent record does not allow an email, or ''. record: the latest one, or null. */
-export function consentProblem(record, today) {
-  if (!record) return 'No consent recorded';
-  if (record.status !== 'Granted') return 'Consent withdrawn';
-  if (!isDay(record.obtainedAt) || record.obtainedAt > today) return 'Consent record is not valid';
-  return '';
-}
-
 /* ---------------- eligibility ---------------- */
+
+/** Reserved names that can never receive email: the fictional Candidates use them. */
+export const isExampleAddress = e => /@(?:[^@]+\.)?(?:example\.(?:com|net|org)|example|test|invalid|localhost)$/i.test(String(e));
 
 /**
  * Splits campaign recipients into the ones who may get the email and the ones left out, with the reason.
- * consents: Map email -> latest record. suppressed: Set of emails. alreadySent: Set of emails that got this
- * same content in another campaign.
+ * suppressed: Map email -> reason. alreadySent: Set of emails that got this same content in another
+ * campaign. real: a real sender is used, so example addresses are left out.
  */
-export function eligibility(recipients, { consents, suppressed, alreadySent = new Set(), today }) {
+export function eligibility(recipients, { suppressed, alreadySent = new Set(), real = false }) {
   const eligible = [], excluded = [], emails = new Set(), phones = new Set();
   for (const r of recipients) {
     const email = normEmail(r.email), phone = String(r.phone ?? '').trim();
     const reason = !isMailId(email) || isFormulaLike(email) ? 'Invalid Mail ID'
-      : suppressed.has(email) ? 'Opted out'
-        : emails.has(email) ? 'Duplicate Mail ID'
-          : phone && phones.has(phone) ? 'Duplicate phone'
-            : alreadySent.has(email) ? 'Already got this email in another campaign'
-              : consentProblem(consents.get(email), today);
-    if (reason) { excluded.push({ email, name: r.name, college: r.college, reason }); continue; }
+      : real && isExampleAddress(email) ? 'Example address, cannot receive email'
+        : suppressed.has(email) ? (suppressed.get(email) === 'Bounced' ? 'Address bounced before' : 'Opted out')
+          : emails.has(email) ? 'Duplicate Mail ID'
+            : phone && phones.has(phone) ? 'Duplicate phone'
+              : alreadySent.has(email) ? 'Already got this email in another campaign' : '';
+    if (reason) { excluded.push({ email, name: r.name, reason }); continue; }
     emails.add(email); if (phone) phones.add(phone);
     eligible.push({ ...r, email });
   }

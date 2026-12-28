@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setup, readyCampaign, payload, refused, ALL, CONSENT, TEST_INBOXES } from './direct-helpers.js';
+import { setup, readyCampaign, payload, refused, ALL, INTERNAL, INTERNAL_INBOXES, TEST_INBOXES } from './direct-helpers.js';
 import { openSqlite } from '../server/db/sqlite.js';
 import { createWorker } from '../server/worker.js';
-import { SendError } from '../server/senders/fake.js';
+import { SendError } from '../server/senders/errors.js';
 import { sendingProblem } from '../server/service.js';
 
 const at = '2026-12-28T10:00:00.000Z';
@@ -18,13 +18,10 @@ const stub = ({ simulated = true, name = 'fake', send } = {}) => {
   return s;
 };
 
-test('whole flow: submit, consent, approve, send; every result is marked simulated', async () => {
+test('whole flow: submit, approve, send; every result is marked simulated', async () => {
   const t = await setup(), c = readyCampaign();
   let v = await t.service.submit(t.user, c.id, payload(c));
-  assert.equal(v.eligible, 0);
-  assert.equal(v.missingConsent.reduce((n, g) => n + g.count, 0), 10);
   await assert.rejects(t.start(c.id), refused(409));      // not approved
-  v = await t.service.grantConsent(t.user, c.id, CONSENT);
   assert.equal(v.eligible, 10);
   v = await t.service.approve(t.user, c.id, { approvalHash: v.approvalHash, count: 10, confirmed: true });
   assert.ok(v.approval.valid);
@@ -64,8 +61,7 @@ test('Sending is stored before the sender is called', async () => {
 
 test('approval: needs the exact confirmed people, and falls when they or the content change', async () => {
   const t = await setup(), c = readyCampaign();
-  await t.service.submit(t.user, c.id, payload(c));
-  const v = await t.service.grantConsent(t.user, c.id, CONSENT);
+  const v = await t.service.submit(t.user, c.id, payload(c));
   const ok = { approvalHash: v.approvalHash, count: 10, confirmed: true };
   await assert.rejects(t.service.approve(t.user, c.id, { ...ok, confirmed: false }), refused(400));
   await assert.rejects(t.service.approve(t.user, c.id, { ...ok, count: 9 }), refused(409));
@@ -78,25 +74,13 @@ test('approval: needs the exact confirmed people, and falls when they or the con
   assert.equal(again.approval, null);
 });
 
-test('consent: other groups are untouched, and a withdrawal is not undone by a college', async () => {
-  const t = await setup(), c = readyCampaign(), college = c.recipients[0].college;
-  await t.service.submit(t.user, c.id, payload(c));
-  const size = c.recipients.filter(r => r.college === college).length;
-  assert.equal((await t.service.grantConsent(t.user, c.id, { ...CONSENT, college })).eligible, size);
-  await assert.rejects(t.service.grantConsent(t.user, c.id, { ...CONSENT, evidence: '' }), refused(422));
-  await t.service.withdrawConsent(t.user, { email: c.recipients[0].email });
-  const v = await t.service.grantConsent(t.user, c.id, CONSENT);
-  assert.deepEqual(v.excluded.map(e => [e.email, e.reason]), [[c.recipients[0].email, 'Consent withdrawn']]);
-});
-
-test('consent and opt-outs are checked again for every email, after the approval', async () => {
+test('opt-outs are checked again for every email, after the approval', async () => {
   const sender = stub(), t = await setup({ sender }), c = readyCampaign();
   await t.approved(c); await t.start(c.id);
-  await t.service.withdrawConsent(t.user, { email: c.recipients[0].email });
   await t.service.addOptOuts(t.user, [{ email: c.recipients[1].email }]);
   const r = await t.settle(c.id);
-  assert.equal(sender.sent.length, 8);
-  assert.deepEqual(r.messages.slice(0, 2).map(m => [m.status, m.detail]), [['Failed', 'Not sent: Consent withdrawn'], ['Failed', 'Not sent: Opted out']]);
+  assert.equal(sender.sent.length, 9);
+  assert.deepEqual([r.messages[1].status, r.messages[1].detail], ['Failed', 'Not sent: Opted out']);
 });
 
 test('duplicates: a second click, a second request and a second worker send nothing twice', async () => {
@@ -117,8 +101,7 @@ test('duplicates: the same content in another campaign skips people who already 
   const sender = stub(), t = await setup({ sender });
   await t.approved(readyCampaign('a', ALL.slice(0, 5))); await t.start('a'); await t.settle('a');
   const c = readyCampaign('b', ALL.slice(3, 8));
-  await t.service.submit(t.user, 'b', payload(c));
-  const v = await t.service.grantConsent(t.user, 'b', CONSENT);
+  const v = await t.service.submit(t.user, 'b', payload(c));
   assert.equal(v.eligible, 3);
   assert.equal(v.excluded.filter(e => /another campaign/.test(e.reason)).length, 2);
   // Both approved before either was sent: the check before each email still stops the second one.
@@ -166,12 +149,12 @@ test('test runs: only the authorised recipients, never a Candidate, and no appro
 });
 
 test('production gate: a real sender only reaches authorised test recipients', async () => {
-  const sender = stub({ simulated: false, name: 'real' }), t = await setup({ sender }), c = readyCampaign();
+  const sender = stub({ simulated: false, name: 'real' }), t = await setup({ sender, config: { testRecipients: INTERNAL_INBOXES } }), c = readyCampaign('c1', INTERNAL.slice(0, 10));
   await t.approved(c);
   await assert.rejects(t.start(c.id), refused(403));
   assert.equal(sender.sent.length, 0);
   await t.start(c.id, 'test'); await t.settle(c.id);
-  assert.deepEqual(sender.sent, TEST_INBOXES);
+  assert.deepEqual(sender.sent, INTERNAL_INBOXES);
   const m = { kind: 'campaign', simulated: false, email: 'x@example.com' };
   assert.equal(sendingProblem({ message: m, sender, config: t.config }), 'Production sending is off');
   assert.ok(sendingProblem({ message: m, sender, config: { ...t.config, productionSending: 'true' } }));
@@ -219,8 +202,11 @@ test('Mergo and Direct Email: the server refuses an exported campaign and gives 
 });
 
 test('after a real send the campaign cannot go to Mergo, be replaced or be sent again', async () => {
-  const sender = stub({ simulated: false, name: 'real' }), t = await setup({ sender, config: { productionSending: true } }), c = readyCampaign();
-  await t.approved(c); await t.start(c.id); await t.settle(c.id);
+  const sender = stub({ simulated: false, name: 'real' }), t = await setup({ sender, config: { productionSending: true } }), c = readyCampaign('c1', INTERNAL.slice(0, 10));
+  await t.approved(c);
+  await assert.rejects(t.start(c.id), refused(403));      // no confirmed real test yet
+  await t.repo.saveMailbox({ email: 'm@azisly.internal', refreshToken: 'x' }, t.user.id, at); await t.repo.verifyMailbox('m@azisly.internal', c.id, t.user.id, at);
+  await t.start(c.id); await t.settle(c.id);
   assert.equal(sender.sent.length, 10);
   await assert.rejects(t.service.release(t.user, c.id), refused(409));
   await assert.rejects(t.service.submit(t.user, c.id, payload(c)), refused(409));
@@ -275,7 +261,7 @@ test('storage: everything survives a restart, and history cannot be rewritten', 
     assert.equal((await again.listMessages(run.id)).filter(m => m.status === 'Accepted').length, 10);
     await again.close();
     const { DatabaseSync } = await import('node:sqlite'), db = new DatabaseSync(file);
-    for (const sql of ['delete from events', "update events set to_status = 'Failed'", 'delete from audit', "update consents set status = 'Granted'"]) assert.throws(() => db.exec(sql), /append-only/);
+    for (const sql of ['delete from events', "update events set to_status = 'Failed'", 'delete from audit']) assert.throws(() => db.exec(sql), /append-only/);
     assert.throws(() => db.exec("update messages set status = 'Delivered'"), /CHECK/);
     db.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -26,8 +26,8 @@ async function serve(t) {
   return { ...x, call, login, cookieOf: r => r.headers['set-cookie'][0].split(';')[0] };
 }
 
-const ROUTES = [['PUT', '/campaigns/c1'], ['GET', '/campaigns/c1'], ['POST', '/campaigns/c1/consents'], ['POST', '/campaigns/c1/approve'], ['POST', '/campaigns/c1/send'], ['POST', '/campaigns/c1/runs/r/stop'],
-  ['POST', '/campaigns/c1/runs/r/resume'], ['POST', '/campaigns/c1/messages/m/check'], ['POST', '/campaigns/c1/release'], ['POST', '/consents/withdraw'], ['GET', '/optouts'], ['POST', '/optouts'], ['POST', '/optouts/remove']];
+const ROUTES = [['PUT', '/campaigns/c1'], ['GET', '/campaigns/c1'], ['POST', '/campaigns/c1/approve'], ['POST', '/campaigns/c1/send'], ['POST', '/campaigns/c1/runs/r/stop'],
+  ['POST', '/campaigns/c1/runs/r/resume'], ['POST', '/campaigns/c1/messages/m/check'], ['POST', '/campaigns/c1/release'], ['POST', '/campaigns/c1/runs/r/verify'], ['POST', '/google/connect'], ['POST', '/google/disconnect'], ['GET', '/optouts'], ['POST', '/optouts'], ['POST', '/optouts/remove']];
 
 test('nobody without an admin session reaches any route', async t => {
   const s = await serve(t);
@@ -82,8 +82,7 @@ test('requests from other sites, other hosts or in other formats are refused', a
 test('an admin can run a campaign over HTTP; a repeated send is harmless', async t => {
   const s = await serve(t), cookie = s.cookieOf(await s.login()), c = readyCampaign();
   const go = async (m, p, body) => { const r = await s.call(m, p, { cookie, body }); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body; };
-  await go('PUT', '/campaigns/c1', payload(c));
-  let v = await go('POST', '/campaigns/c1/consents', { college: null, source: 'college', sourceName: 'Fictional College', evidence: 'Letter', obtainedAt: '2026-11-01', confirmed: true });
+  let v = await go('PUT', '/campaigns/c1', payload(c));
   v = await go('POST', '/campaigns/c1/approve', { approvalHash: v.approvalHash, count: v.eligible, confirmed: true });
   const send = { kind: 'campaign', scenario: 'accepted', requestId: 'one' };
   await go('POST', '/campaigns/c1/send', send); await go('POST', '/campaigns/c1/send', send);
