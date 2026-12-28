@@ -140,6 +140,40 @@ test('production needs the setting and a confirmed real test, and then sends onc
   assert.ok((await x.mailbox.status()).verifiedAt);
 });
 
+test('demo list: with production off, only selected Candidates on the list are emailed', async t => {
+  const demo = [INTERNAL[1].email, INTERNAL[2].email, INTERNAL[3].email, INTERNAL[20].email];   // the last one is not in the campaign
+  const x = await setup(t, { env: { DIRECT_DEMO_RECIPIENTS: demo.join(', ').toUpperCase() } });
+  await x.repo.addSuppressions([{ email: demo[2], reason: 'Unsubscribed' }], x.user.id, x.clock().toISOString());
+  const v = await x.submit(readyCampaign('c1', INTERNAL.slice(0, 6)));
+  assert.equal(v.eligible, 2);
+  assert.deepEqual(v.excluded.map(e => e.reason), ['Not on the demo list', 'Opted out', 'Not on the demo list', 'Not on the demo list']);
+  await assert.rejects(x.start(), /confirm that it arrived/);
+  await x.repo.verifyMailbox(x.g.email, 'c1', x.user.id, x.clock().toISOString());
+  await x.start(); await x.rounds();
+  assert.deepEqual(x.g.sent.map(m => m.to), demo.slice(0, 2));
+});
+
+test('demo list: it also limits production sending, and is checked again before every email', async t => {
+  const x = await setup(t, { env: { DIRECT_PRODUCTION_SENDING: 'on', DIRECT_DEMO_RECIPIENTS: `${INTERNAL[0].email},${INTERNAL[1].email}` } });
+  await x.repo.verifyMailbox(x.g.email, 'c1', x.user.id, x.clock().toISOString());
+  assert.equal((await x.submit()).eligible, 2);
+  await x.start(); await x.worker.tick(); x.time.ms += 3000;
+  x.config.demoRecipients = [INTERNAL[0].email];           // taken off the list while sending
+  await x.rounds(3);
+  assert.deepEqual(x.g.sent.map(m => m.to), [INTERNAL[0].email]);
+  assert.equal((await x.run()).messages[1].detail, 'Not sent: Not on the demo list');
+  x.config.demoRecipients = [];
+  assert.equal((await x.service.view('c1')).approval.valid, false);   // more people than were approved
+});
+
+test('demo list: wrong, example or too many addresses stop the server', () => {
+  const read = v => () => readConfig({ DIRECT_DEMO_RECIPIENTS: v });
+  assert.deepEqual(readConfig({}).demoRecipients, []);
+  assert.throws(read('nobody'), /DIRECT_DEMO_RECIPIENTS holds an invalid/);
+  assert.throws(read('a@example.com'), /example addresses/);
+  assert.throws(read(Array.from({ length: 21 }, (_, i) => `p${i}@x.internal`).join()), /at most 20/);
+});
+
 test('a test with a failed email cannot be confirmed', async t => {
   const x = await setup(t); await x.submit();
   x.g.onSend = (m, n) => (n === 2 ? { error: [400, 'invalidArgument', 'Invalid To header'] } : {});

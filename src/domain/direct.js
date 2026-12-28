@@ -10,6 +10,7 @@ export const MSG = {
 export const RUN = { SENDING: 'Sending', STOPPED: 'Stopped', COMPLETED: 'Completed' };
 export const KIND = { TEST: 'test', CAMPAIGN: 'campaign' };
 export const MAX_TEST_RECIPIENTS = 3;
+export const MAX_DEMO_RECIPIENTS = 20;
 
 /* Unknown never goes back to Pending: the email may already have left, so sending again could duplicate it. */
 const MOVES = {
@@ -39,18 +40,20 @@ export const isExampleAddress = e => /@(?:[^@]+\.)?(?:example\.(?:com|net|org)|e
 /**
  * Splits campaign recipients into the ones who may get the email and the ones left out, with the reason.
  * suppressed: Map email -> reason. alreadySent: Set of emails that got this same content in another
- * campaign. real: a real sender is used, so example addresses are left out.
+ * campaign. real: a real sender is used, so example addresses are left out. only: Set of the only emails that
+ * may be used (the demo list), or null for no such limit.
  */
-export function eligibility(recipients, { suppressed, alreadySent = new Set(), real = false }) {
+export function eligibility(recipients, { suppressed, alreadySent = new Set(), real = false, only = null }) {
   const eligible = [], excluded = [], emails = new Set(), phones = new Set();
   for (const r of recipients) {
     const email = normEmail(r.email), phone = String(r.phone ?? '').trim();
     const reason = !isMailId(email) || isFormulaLike(email) ? 'Invalid Mail ID'
-      : real && isExampleAddress(email) ? 'Example address, cannot receive email'
-        : suppressed.has(email) ? (suppressed.get(email) === 'Bounced' ? 'Address bounced before' : 'Opted out')
-          : emails.has(email) ? 'Duplicate Mail ID'
-            : phone && phones.has(phone) ? 'Duplicate phone'
-              : alreadySent.has(email) ? 'Already got this email in another campaign' : '';
+      : suppressed.has(email) ? (suppressed.get(email) === 'Bounced' ? 'Address bounced before' : 'Opted out')
+        : only && !only.has(email) ? 'Not on the demo list'
+          : real && isExampleAddress(email) ? 'Example address, cannot receive email'
+            : emails.has(email) ? 'Duplicate Mail ID'
+              : phone && phones.has(phone) ? 'Duplicate phone'
+                : alreadySent.has(email) ? 'Already got this email in another campaign' : '';
     if (reason) { excluded.push({ email, name: r.name, reason }); continue; }
     emails.add(email); if (phone) phones.add(phone);
     eligible.push({ ...r, email });

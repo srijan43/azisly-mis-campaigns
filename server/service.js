@@ -24,13 +24,16 @@ const fallbackList = f => Object.entries(f).sort(([a], [b]) => (a < b ? -1 : 1))
 
 /**
  * Whether this sender may handle this message at all. The last gate before every send:
- * a real sender may only email authorised test recipients, unless production sending is on.
+ * a real sender may only email authorised test recipients and, in a campaign, the people on the demo list.
+ * Everybody else needs production sending on and an empty demo list.
  * Returns the reason for refusing, or ''.
  */
 export function sendingProblem({ message, sender, config }) {
   if (message.simulated !== sender.simulated) return 'This run was made for another sender';
   if (message.kind === KIND.TEST) return config.testRecipients.includes(message.email) ? '' : 'Not an authorised test recipient';
-  return sender.simulated || config.productionSending === true ? '' : 'Production sending is off';
+  if (sender.simulated) return '';
+  if (config.demoRecipients.length) return config.demoRecipients.includes(message.email) ? '' : 'Not on the demo list';
+  return config.productionSending === true ? '' : 'Production sending is off';
 }
 
 export function createService({ repo, sender, mailbox = null, config, clock = () => new Date() }) {
@@ -44,7 +47,7 @@ export function createService({ repo, sender, mailbox = null, config, clock = ()
   }
   async function check(c) {
     const [suppressed, alreadySent, { account }] = await Promise.all([repo.suppressedEmails(sender.simulated), repo.alreadySent(c.contentHash, c.id, sender.simulated), senderState()]);
-    const e = eligibility(c.recipients, { suppressed, alreadySent, real: !sender.simulated });
+    const e = eligibility(c.recipients, { suppressed, alreadySent, real: !sender.simulated, only: !sender.simulated && config.demoRecipients.length ? new Set(config.demoRecipients) : null });
     // What an approval covers: the sending mailbox, this version, its exact content and the exact people who will get it.
     const hash = sha([sender.name, account, c.id, c.version, c.type, c.contentHash, e.eligible.map(r => [r.email, r.name, r.course, r.passing_year, r.college])]);
     return { ...e, hash };
@@ -60,7 +63,7 @@ export function createService({ repo, sender, mailbox = null, config, clock = ()
     async settings() {
       const s = await senderState();
       return {
-        simulated: sender.simulated, productionSending: config.productionSending, testRecipients: config.testRecipients, dailyCap: config.dailyCap,
+        simulated: sender.simulated, productionSending: config.productionSending, testRecipients: config.testRecipients, demoRecipients: sender.simulated ? [] : config.demoRecipients, dailyCap: config.dailyCap,
         scenarios: sender.simulated ? SCENARIOS : {}, mailbox: await mailbox?.status() ?? null, pausedUntil: s.pausedUntil ?? null, pauseReason: s.reason ?? '',
       };
     },
@@ -143,7 +146,7 @@ export function createService({ repo, sender, mailbox = null, config, clock = ()
         return api.view(id);
       }
       if (c.type !== TYPE.PRODUCTION) throw new Refusal(409, 'A Test campaign can only send to the test recipients.');
-      if (!sender.simulated && config.productionSending !== true) throw new Refusal(403, 'Production sending is off.');
+      if (!sender.simulated && config.productionSending !== true && !config.demoRecipients.length) throw new Refusal(403, 'Production sending is off.');
       if (!sender.simulated && !(await repo.getMailbox())?.verifiedAt) throw new Refusal(403, 'Send a real test and confirm that it arrived first.');
       if (!c.approval) throw new Refusal(409, 'Approve this campaign first.');
       const e = await check(c);

@@ -99,10 +99,11 @@ export function mountDirect({ api, getCampaign, flush, commit, optouts, onOptOut
 
   function drawMode(set) {
     const b = set.mailbox;
-    show('#deMode', set.simulated || !set.productionSending || !!set.pausedUntil);
+    show('#deMode', set.simulated || !set.productionSending || !!set.demoRecipients.length || !!set.pausedUntil);
     $('#deMode').innerHTML = set.simulated ? '<b>Simulation only.</b> A fake sender makes up every result. No email leaves this computer.'
       : set.pausedUntil ? `<b>Sending is paused until ${esc(fmtTime(set.pausedUntil))}.</b> ${esc(set.pauseReason)} It continues by itself.`
-        : '<b>Production sending is off.</b> Real emails go only to the authorised test recipients.';
+        : set.demoRecipients.length ? `<b>Demo sending.</b> A campaign emails only the selected Candidates who are on the demo list (${plural(set.demoRecipients.length, 'address', 'addresses')}). Everyone else is left out.`
+          : '<b>Production sending is off.</b> Real emails go only to the authorised test recipients.';
     show('#deMailbox', !!b);
     if (!b) return;
     $('#deBoxBadge').innerHTML = b.connected ? '<span class="tag g">Connected</span>' : `<span class="tag a">${b.email ? 'Sign in again' : 'Not connected'}</span>`;
@@ -158,7 +159,7 @@ export function mountDirect({ api, getCampaign, flush, commit, optouts, onOptOut
     show('#deScenarioRow', set.simulated);
     const ran = !!campaignRun(v, set);
     $('#deSend').textContent = set.simulated ? 'Start simulation' : 'Send campaign';
-    const blocked = set.simulated ? '' : !set.mailbox.connected ? 'Connect the Gmail mailbox first.' : !set.productionSending ? 'Production sending is off on the server.' : !set.mailbox.verifiedAt ? 'Send a real test and confirm that it arrived first.' : '';
+    const blocked = set.simulated ? '' : !set.mailbox.connected ? 'Connect the Gmail mailbox first.' : !set.productionSending && !set.demoRecipients.length ? 'Production sending is off on the server.' : !set.mailbox.verifiedAt ? 'Send a real test and confirm that it arrived first.' : '';
     $('#deSend').disabled = ran || !!blocked || !v.approval?.valid;
     $('#deSendNote').textContent = ran ? 'Already started. A campaign runs once, so nobody gets the email twice.'
       : blocked || (!v.approval?.valid ? 'Approve the recipients first.' : `Daily limit: ${fmtN(v.capLeft)} of ${fmtN(set.dailyCap)} left.${v.capLeft < v.eligible ? ' The rest waits for the next day.' : ''}`);

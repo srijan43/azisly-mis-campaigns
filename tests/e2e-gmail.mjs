@@ -87,6 +87,22 @@ try {
   check('the unsubscribe also reached the Mergo opt-out list', true);
   await page.screenshot({ path: fileURLToPath(new URL('gmail-campaign.png', OUT)), fullPage: true });
 
+  console.log('Demo list, with production sending off');
+  const people = INTERNAL.slice(10, 15), before = google.sent.length;
+  await server.stop(); await start({ DIRECT_DEMO_RECIPIENTS: `${people[1].email},${people[3].email}` });
+  await page.evaluate(c2 => { const k = 'azislyCampaigns.campaigns.v1'; localStorage.setItem(k, JSON.stringify([...JSON.parse(localStorage.getItem(k)), c2])); }, readyCampaign('demo', people));
+  await page.goto(`${URL_}#builder/demo/direct`); await page.reload(); await page.waitForSelector('#deSubmit:not([disabled])');
+  check('demo sending shown', (await text('#deMode')).includes('only the selected Candidates who are on the demo list (2 addresses)'), await text('#deMode'));
+  await page.click('#deSubmit'); await yes(); await page.waitForSelector('#deSteps:not([hidden])');
+  await until(() => document.querySelector('#deEligible')?.textContent === '2');
+  check('the others are left out with the reason', (await text('#deLeftOut summary')).includes('Not on the demo list 3'));
+  await page.check('#deConfirm'); await page.click('#deApprove'); await until(() => !document.querySelector('#deSend').disabled);
+  await page.screenshot({ path: fileURLToPath(new URL('gmail-demo-list.png', OUT)), fullPage: true });
+  await page.click('#deSend'); check('the question says 2 emails', /2 real emails/.test(await yes()));
+  await completed('Campaign');
+  eq('only the selected people on the list got it', google.sent.slice(before).map(m => m.to).join(), [people[1].email, people[3].email].join());
+  await page.goto(`${URL_}#builder/big/direct`); await page.reload(); await page.waitForSelector('#deRelease:not([hidden])');
+
   console.log('Opt-outs and withdrawal');
   await page.fill('#deOptOutMail', 'asked@mail.internal'); await page.click('#deOptOutAdd');
   await until(() => /Added to the opt-out list/.test(document.querySelector('#toast').textContent));

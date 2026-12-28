@@ -1,7 +1,7 @@
 /* Server settings, read once from the environment (.env). Wrong values stop the server instead of being guessed. */
 import { fileURLToPath } from 'node:url';
 import { isMailId, normEmail } from '../src/domain/mergo.js';
-import { MAX_TEST_RECIPIENTS, isExampleAddress } from '../src/domain/direct.js';
+import { MAX_TEST_RECIPIENTS, MAX_DEMO_RECIPIENTS, isExampleAddress } from '../src/domain/direct.js';
 
 const ROOT = new URL('../', import.meta.url);
 
@@ -18,10 +18,16 @@ export function readConfig(env = process.env) {
   if (!['on', 'off'].includes(production)) throw new Error('DIRECT_PRODUCTION_SENDING must be on or off.');
   if (production === 'on' && !gmail) throw new Error('DIRECT_PRODUCTION_SENDING must be off with the fake sender.');
 
-  const testRecipients = [...new Set(text('DIRECT_TEST_RECIPIENTS').split(/[\s,;]+/).map(normEmail).filter(Boolean))];
-  if (testRecipients.length > MAX_TEST_RECIPIENTS) throw new Error(`DIRECT_TEST_RECIPIENTS may hold at most ${MAX_TEST_RECIPIENTS} addresses.`);
-  if (testRecipients.some(e => !isMailId(e))) throw new Error('DIRECT_TEST_RECIPIENTS holds an invalid address.');
-  if (gmail && testRecipients.some(isExampleAddress)) throw new Error('DIRECT_TEST_RECIPIENTS holds example addresses. Use real ones whose owners agreed, or leave it empty.');
+  const addresses = (key, max) => {
+    const list = [...new Set(text(key).split(/[\s,;]+/).map(normEmail).filter(Boolean))];
+    if (list.length > max) throw new Error(`${key} may hold at most ${max} addresses.`);
+    if (list.some(e => !isMailId(e))) throw new Error(`${key} holds an invalid address.`);
+    if (gmail && list.some(isExampleAddress)) throw new Error(`${key} holds example addresses. Use real ones whose owners agreed, or leave it empty.`);
+    return list;
+  };
+  const testRecipients = addresses('DIRECT_TEST_RECIPIENTS', MAX_TEST_RECIPIENTS);
+  // While this list has addresses, a campaign reaches only them, even with production sending on.
+  const demoRecipients = addresses('DIRECT_DEMO_RECIPIENTS', MAX_DEMO_RECIPIENTS);
 
   const key = text('DIRECT_TOKEN_KEY');
   if (key && !/^[A-Za-z0-9_-]{43}$/.test(key)) throw new Error('DIRECT_TOKEN_KEY is not valid. Run: npm run gmail:setup');
@@ -31,7 +37,7 @@ export function readConfig(env = process.env) {
   const port = int('DIRECT_PORT', 5190, 1, 65535), perMinute = int('DIRECT_PER_MINUTE', 20, 1, 30);
 
   return {
-    provider, port, testRecipients, fromName,
+    provider, port, testRecipients, demoRecipients, fromName,
     productionSending: production === 'on',
     databaseFile: text('DIRECT_DATABASE') || fileURLToPath(new URL('server/data/direct.sqlite', ROOT)),
     dailyCap: int('DIRECT_DAILY_CAP', gmail ? 200 : 500, 1, 1500),
