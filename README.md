@@ -2,13 +2,13 @@
 
 A bulk email campaign tool for Azisly MIS. An admin picks Candidates by Course and Passing Year, writes a personalised email, and hands it to **Mergo Mail Merge** (a Google Sheets and Gmail add-on).
 
-- **It never sends email.** It prepares the spreadsheet and the text; the admin runs Mergo.
+- **It never sends email.** For Mergo it prepares the spreadsheet and the text, and the admin runs Mergo. **Direct Email** is a second method that is only simulated for now: see [docs/DIRECT-EMAIL.md](docs/DIRECT-EMAIL.md).
 - **It is separate from the official Azisly MIS**, which this project does not change.
 - **All Candidate data is fictional** and uses `@example.com` addresses.
 
 ## Run
 
-Needs Node.js 20.19 or newer.
+Needs Node.js 22.13 or newer.
 
 ```bash
 npm install
@@ -17,6 +17,7 @@ npm run demo       # production build for the founder demo, http://localhost:518
 npm test           # unit tests
 npm run test:e2e   # builds, then runs the browser tests (Playwright)
 npm run build      # production build in dist/
+npm run server     # Direct Email server (optional), http://localhost:5190
 ```
 
 If Playwright says its browser is missing, run `npx playwright install chromium` once.
@@ -45,5 +46,6 @@ If Playwright says its browser is missing, run `npx playwright install chromium`
 - [docs/ROADMAP.md](docs/ROADMAP.md): steps to bring this into the MIS
 - [docs/AUDIT.md](docs/AUDIT.md): final audit, open risks and the spam finding
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): layers, data model, Supabase design
+- [docs/DIRECT-EMAIL.md](docs/DIRECT-EMAIL.md): the simulated Direct Email method, its rules and the Gmail plan
 - [docs/MERGO.md](docs/MERGO.md) and [docs/LIVE-TEST.md](docs/LIVE-TEST.md): verified Mergo facts and the live test
 - [docs/PLAN.md](docs/PLAN.md): phases and status

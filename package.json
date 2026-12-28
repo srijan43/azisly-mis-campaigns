@@ -5,15 +5,17 @@
   "description": "Azisly MIS - Bulk Email Campaign prototype (Candidate audience, campaign builder, Mergo export)",
   "type": "module",
   "engines": {
-    "node": ">=20.19"
+    "node": ">=22.13"
   },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test \"tests/*.test.js\"",
-    "test:e2e": "vite build && node --test tests/e2e.mjs tests/e2e-history.mjs tests/e2e-demo.mjs",
+    "test:e2e": "vite build && node --test tests/e2e.mjs tests/e2e-history.mjs tests/e2e-demo.mjs tests/e2e-direct.mjs",
     "demo": "vite build && vite preview --port 5180 --strictPort --open",
+    "server": "node server/index.js",
+    "admin:add": "node server/add-admin.js",
     "demo:files": "node scripts/make-demo-files.mjs"
   },
   "devDependencies": {
@@ -21,6 +23,7 @@
     "vite": "^8.4.2"
   },
   "dependencies": {
+    "express": "^5.3.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   }
 }

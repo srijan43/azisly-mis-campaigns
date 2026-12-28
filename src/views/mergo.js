@@ -7,7 +7,7 @@ import {
   MERGO_HEADERS, LARGE_EXPORT, buildRecipientRows, verifyAgainstPreview, buildTestRows,
   readResultSheet, reconcileResults, bestExportFor, exportFileName,
 } from '../domain/mergo.js';
-import { canExport, canExportLive, isTestCampaign, recordExport, attachResults, lastLiveExport } from '../domain/campaign.js';
+import { canExport, canExportLive, isDirect, isTestCampaign, recordExport, attachResults, lastLiveExport } from '../domain/campaign.js';
 import { exportsTable, resultCard } from './results.js';
 import { htmlToText, sanitizeHtml } from '../domain/sanitize.js';
 
@@ -65,7 +65,8 @@ export function mountMergo({ getCampaign, commit, optouts, storage, onOptOuts = 
   function renderSummary() {
     const c = getCampaign();
     const ok = canExportLive(c) && !S.optErr;
-    $('#mgNotReady').hidden = canExport(c);
+    $('#mgDirect').hidden = !isDirect(c);
+    $('#mgNotReady').hidden = canExport(c) || isDirect(c);
     $('#mgTestType').hidden = !isTestCampaign(c);
     S.build = buildRecipientRows(c, S.optOut);
     const { rows, excluded, neutralised } = S.build;

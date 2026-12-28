@@ -10,7 +10,7 @@
    never changes a saved campaign. Campaigns saved before Phase 6 get their explicit type when they are
    read (migrateCampaign), and it is stored with the next save. `storage` is injectable for tests. */
 import { readList, writeList } from '../storage.js';
-import { migrateCampaign } from '../../domain/campaign.js';
+import { migrateCampaign, assertOneChannel } from '../../domain/campaign.js';
 
 export const CAMPAIGNS_KEY = 'azislyCampaigns.campaigns.v1';
 
@@ -23,7 +23,8 @@ export function createLocalCampaignStore(storage = globalThis.localStorage, key 
     async get(id) { return read().find(c => c.id === id) || null; },
     async save(campaign) {
       if (!campaign || typeof campaign.id !== 'string') throw new Error('A campaign needs an id.');
-      const list = read().filter(c => c.id !== campaign.id);
+      const all = read(), list = all.filter(c => c.id !== campaign.id);
+      assertOneChannel(all.find(c => c.id === campaign.id), campaign);
       const copy = JSON.parse(JSON.stringify(campaign));
       write([...list, copy]);
       return copy;

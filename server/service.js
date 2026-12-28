@@ -1,0 +1,192 @@
+/* Direct Email use cases. Every rule is checked here again: nothing the page sends is trusted.
+   No HTTP and no SQL in this file. */
+import { createHash } from 'node:crypto';
+import { TYPE, LIMITS, STATUS, validateCampaign, snapshotRecipient } from '../src/domain/campaign.js';
+import { sanitizeHtml } from '../src/domain/sanitize.js';
+import { normaliseTags } from '../src/domain/personalise.js';
+import { isMailId, normEmail } from '../src/domain/mergo.js';
+import { KIND, MSG, RUN, checkConsentInput, eligibility, statusCounts } from '../src/domain/direct.js';
+import { ConflictError } from './db/errors.js';
+import { SCENARIOS } from './senders/fake.js';
+
+/** An answer for the user: status is the HTTP status. */
+export class Refusal extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+const MAX_RECIPIENTS = 5000;
+const ID = /^[\w-]{1,80}$/;
+const sha = v => createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const str = (v, max, label) => {
+  if (typeof v !== 'string' || v.length > max) throw new Refusal(400, `${label} is missing or too long.`);
+  return v;
+};
+const fallbackList = f => Object.entries(f).sort(([a], [b]) => (a < b ? -1 : 1));
+
+/**
+ * Whether this sender may handle this message at all. The last gate before every send:
+ * a real sender may only email authorised test recipients, unless production sending is on.
+ * Returns the reason for refusing, or ''.
+ */
+export function sendingProblem({ message, sender, config }) {
+  if (message.simulated !== sender.simulated) return 'This run was made for another sender';
+  if (message.kind === KIND.TEST) return config.testRecipients.includes(message.email) ? '' : 'Not an authorised test recipient';
+  return sender.simulated || config.productionSending === true ? '' : 'Production sending is off';
+}
+
+export function createService({ repo, sender, config, clock = () => new Date() }) {
+  const now = () => clock().toISOString();
+  const today = () => now().slice(0, 10);
+
+  async function load(id) {
+    const c = ID.test(String(id)) ? await repo.getCampaign(id) : null;
+    if (!c || c.state !== 'Active') throw new Refusal(404, 'This campaign is not in Direct Email.');
+    return c;
+  }
+  async function check(c) {
+    const [consents, suppressed, alreadySent] = await Promise.all([
+      repo.consentsFor(c.recipients.map(r => r.email)), repo.suppressedEmails(sender.simulated), repo.alreadySent(c.contentHash, c.id, sender.simulated)]);
+    const e = eligibility(c.recipients, { consents, suppressed, alreadySent, today: today() });
+    // What an approval covers: this version, its exact content and the exact people who will get it.
+    const hash = sha([c.id, c.version, c.type, c.contentHash, e.eligible.map(r => [r.email, r.name, r.course, r.passing_year, r.college])]);
+    return { ...e, consents, hash };
+  }
+  const cleanOptOuts = list => {
+    if (!Array.isArray(list) || list.length > 50_000) throw new Refusal(400, 'The opt-out list is missing.');
+    return list.map(o => ({ email: normEmail(o?.email).slice(0, 254), reason: String(o?.reason ?? '').slice(0, 120) })).filter(o => o.email);
+  };
+  const conflict = async work => { try { return await work(); } catch (e) { if (e instanceof ConflictError) throw new Refusal(409, e.message); throw e; } };
+
+  const api = {
+    /** What the page may show about sending. */
+    settings: () => ({ provider: sender.name, simulated: sender.simulated, productionSending: config.productionSending, testRecipients: config.testRecipients, dailyCap: config.dailyCap, scenarios: SCENARIOS }),
+
+    /** Takes over a Ready campaign. The content is sanitised and the whole checklist runs again. */
+    async submit(user, id, input) {
+      if (!ID.test(String(id))) throw new Refusal(400, 'Invalid campaign id.');
+      if (input?.mergoExported !== false) throw new Refusal(409, 'The recipient spreadsheet was already downloaded for Mergo. Sending it here too could email people twice.');
+      if (!Array.isArray(input.recipients) || input.recipients.length > MAX_RECIPIENTS) throw new Refusal(400, `Send at most ${MAX_RECIPIENTS} recipients.`);
+      const optOuts = cleanOptOuts(input.optOuts);
+      if (!Object.values(TYPE).includes(input.type)) throw new Refusal(400, 'Unknown campaign type.');
+      const c = {
+        id, type: input.type, status: STATUS.READY, name: str(input.name, LIMITS.name, 'The campaign name').trim(),
+        subject: str(input.subject, 1000, 'The subject').replace(/[\r\n]+/g, ' '),
+        bodyHtml: normaliseTags(sanitizeHtml(str(input.bodyHtml, LIMITS.bodyHtml, 'The email body'))),
+        fallbacks: { College: str(input.fallbacks?.College ?? '', 60, 'The College fallback').trim() },
+        recipients: input.recipients.map(r => {
+          if (!r || typeof r !== 'object') throw new Refusal(400, 'A recipient is not valid.');
+          const s = snapshotRecipient(r);
+          return Object.fromEntries(Object.entries(s).map(([k, v]) => [k, String(v ?? '').slice(0, 300)]));
+        }),
+      };
+      const v = validateCampaign(c);
+      if (!v.ready) throw new Refusal(422, v.items.filter(i => i.level === 'error').map(i => `${i.label}: ${i.detail}`).join(' '));
+      c.contentHash = sha([c.subject, c.bodyHtml, fallbackList(c.fallbacks)]);
+      await conflict(() => repo.submitCampaign(c, optOuts, user.id, now()));
+      return api.view(id);
+    },
+
+    /** Everything the Direct Email tab shows. */
+    async view(id) {
+      const c = await load(id), e = await check(c);
+      const runs = [];
+      for (const r of await repo.listRuns(id)) {
+        const messages = await repo.listMessages(r.id);
+        runs.push({
+          id: r.id, kind: r.kind, simulated: r.simulated, scenario: r.scenario, status: r.status, startedAt: r.startedAt, finishedAt: r.finishedAt, current: r.version === c.version, excluded: r.excluded,
+          counts: statusCounts(messages),
+          messages: messages.map(m => ({ id: m.id, email: m.email, name: m.recipient.name, status: m.status, detail: m.detail, attempts: m.attempts, updatedAt: m.updatedAt, simulated: m.simulated })),
+        });
+      }
+      const missing = new Map();
+      for (const x of e.excluded) if (x.reason === 'No consent recorded') missing.set(x.college || '', (missing.get(x.college || '') || 0) + 1);
+      return {
+        id: c.id, name: c.name, type: c.type, subject: c.subject, recipients: c.recipients.length, submittedAt: c.submittedAt,
+        eligible: e.eligible.length, excluded: e.excluded, missingConsent: [...missing].map(([college, count]) => ({ college, count })).sort((a, b) => a.college.localeCompare(b.college)),
+        approvalHash: e.hash,
+        approval: c.approval ? { at: c.approval.at, count: c.approval.count, valid: c.approval.hash === e.hash } : null,
+        capLeft: Math.max(0, config.dailyCap - await repo.attemptsSince(new Date(clock().getTime() - 86_400_000).toISOString(), sender.simulated)),
+        runs,
+      };
+    },
+
+    /** An admin confirms the exact people and content they were shown. */
+    async approve(user, id, input) {
+      const c = await load(id), e = await check(c);
+      if (c.type !== TYPE.PRODUCTION) throw new Refusal(409, 'A Test campaign only sends to the test recipients, so it needs no approval.');
+      if (!e.eligible.length) throw new Refusal(409, 'No recipient can get this email yet. Record consent first.');
+      if (input?.confirmed !== true) throw new Refusal(400, 'Confirm the recipients first.');
+      if (input.approvalHash !== e.hash || input.count !== e.eligible.length) throw new Refusal(409, 'The recipients or content changed. Check them and confirm again.');
+      await conflict(() => repo.approveCampaign(id, c.version, { hash: e.hash, count: e.eligible.length }, user.id, now()));
+      return api.view(id);
+    },
+
+    /** Starts a run in the background. requestId makes a repeated click harmless. */
+    async send(user, id, input) {
+      const c = await load(id), kind = input?.kind;
+      if (!Object.values(KIND).includes(kind)) throw new Refusal(400, 'Unknown kind of send.');
+      if (!ID.test(String(input.requestId ?? ''))) throw new Refusal(400, 'The request id is missing.');
+      const scenario = sender.simulated ? input.scenario ?? 'accepted' : '';
+      if (sender.simulated && !Object.hasOwn(SCENARIOS, scenario)) throw new Refusal(400, 'Unknown simulation.');
+      const base = { requestId: input.requestId, campaignId: id, version: c.version, kind, provider: sender.name, simulated: sender.simulated, scenario, contentHash: c.contentHash, subject: c.subject, bodyHtml: c.bodyHtml, fallbacks: c.fallbacks };
+      if (kind === KIND.TEST) {
+        const list = config.testRecipients;
+        if (!list.length) throw new Refusal(409, 'No test recipients are set up on the server (DIRECT_TEST_RECIPIENTS).');
+        const opted = await repo.suppressedEmails(sender.simulated), blocked = list.filter(t => opted.has(t));
+        if (blocked.length) throw new Refusal(409, `On the opt-out list: ${blocked.join(', ')}`);
+        const people = list.map((email, i) => ({ email, recipient: c.recipients[i % c.recipients.length] }));
+        await conflict(() => repo.startRun({ ...base, excluded: [] }, people, user.id, now()));
+        return api.view(id);
+      }
+      if (c.type !== TYPE.PRODUCTION) throw new Refusal(409, 'A Test campaign can only send to the test recipients.');
+      if (!sender.simulated && config.productionSending !== true) throw new Refusal(403, 'Production sending is off.');
+      if (!c.approval) throw new Refusal(409, 'Approve this campaign first.');
+      const e = await check(c);
+      if (c.approval.hash !== e.hash) throw new Refusal(409, 'The recipients changed after the approval. Check them and approve again.');
+      await conflict(() => repo.startRun({ ...base, approvalHash: e.hash, excluded: e.excluded.map(({ email, name, reason }) => ({ email, name, reason })) }, e.eligible.map(r => ({ email: r.email, recipient: r })), user.id, now()));
+      return api.view(id);
+    },
+
+    async setRunning(user, id, runId, running) {
+      await load(id);
+      const [from, to] = running ? [RUN.STOPPED, RUN.SENDING] : [RUN.SENDING, RUN.STOPPED];
+      if (!(await repo.setRunStatus(id, String(runId), from, to, user.id, now()))) throw new Refusal(409, running ? 'This run cannot be resumed.' : 'This run is not sending.');
+      return api.view(id);
+    },
+    async release(user, id) {
+      await load(id);
+      await conflict(() => repo.releaseCampaign(id, user.id, now()));
+    },
+    /** Asks the provider whether an Unknown email left. It never sends again. */
+    async checkUnknown(user, id, messageId) {
+      await load(id);
+      const m = await repo.getMessage(String(messageId));
+      if (!m || m.campaignId !== id || m.status !== MSG.UNKNOWN) throw new Refusal(409, 'Only an Unknown email can be checked.');
+      if (m.simulated !== sender.simulated) throw new Refusal(409, 'This email was handled by another sender.');
+      const found = await sender.find(m);
+      if (found) await repo.moveMessage(m.id, MSG.ACCEPTED, { source: 'provider', at: now(), detail: m.simulated ? 'Simulated: found at the provider' : 'Found at the provider', providerId: found.providerId });
+      return api.view(id);
+    },
+
+    /** Records consent for campaign recipients of one college, for those who have none yet. */
+    async grantConsent(user, id, input) {
+      const c = await load(id), e = await check(c);
+      const v = checkConsentInput(input, today());
+      if (v.error) throw new Refusal(422, v.error);
+      const wanted = e.excluded.filter(x => x.reason === 'No consent recorded' && (input.college === null || (x.college || '') === input.college));
+      if (!wanted.length) throw new Refusal(409, 'No recipient of this group is waiting for consent.');
+      await repo.addConsents(wanted.map(x => ({ email: x.email, status: 'Granted', ...v.value })), user.id, now());
+      return api.view(id);
+    },
+    /** A Candidate withdrew their consent. Later bulk records from a college do not bring it back. */
+    async withdrawConsent(user, input) {
+      const email = normEmail(input?.email);
+      if (!isMailId(email)) throw new Refusal(422, 'Enter a valid Mail ID.');
+      await repo.addConsents([{ email, status: 'Withdrawn', source: 'candidate', sourceName: '', evidence: String(input.evidence ?? '').slice(0, 300), obtainedAt: today() }], user.id, now());
+    },
+    /** Adds the page's opt-out list to the server's. It never removes anybody. */
+    addOptOuts: (user, list) => repo.addSuppressions(cleanOptOuts(list), user.id, now()),
+    listOptOuts: () => repo.listSuppressions(),
+    removeOptOut: (user, email, simulated) => repo.removeSuppression(normEmail(email), simulated === true, user.id, now()),
+  };
+  return api;
+}

@@ -17,6 +17,8 @@ const EMAIL_RX = /^[a-z0-9._%+'-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](
 const FORMULA_START = /^[=+\-@\t\r＝＋－＠]/;
 
 export const normEmail = e => String(e ?? '').trim().toLowerCase();
+/** A Mail ID that can be emailed: strict, lowercase. */
+export const isMailId = e => EMAIL_RX.test(String(e ?? ''));
 export const isFormulaLike = v => FORMULA_START.test(String(v ?? ''));
 /** Neutralises a text cell that a spreadsheet could run as a formula, by putting ' in front. */
 export const safeCell = v => (isFormulaLike(v) ? `'${v}` : String(v ?? ''));

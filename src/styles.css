@@ -384,3 +384,13 @@ textarea.field { resize: vertical; min-height: 64px; font-family: inherit; }
   .side { padding: 14px 16px; }
   .work { padding: 18px 16px; }
 }
+
+/* ---------- Direct Email tab ---------- */
+.de-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
+.de-form .wide { grid-column: 1 / -1; }
+.de-form .sel { width: 100%; }
+.de-gap { margin-top: 14px; }
+.de-mail { max-width: 320px; }
+#deMessages .link { text-align: left; }
+.de-user { margin: 12px 0 0; }
+@media (max-width: 700px) { .de-form { grid-template-columns: minmax(0, 1fr); } }

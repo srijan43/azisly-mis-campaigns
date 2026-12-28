@@ -5,7 +5,7 @@ import { $, esc, fmtN, plural, toast, ask, fmtTime } from './ui.js';
 import { previewDoc, autoFit } from './frame.js';
 import { exportsTable, resultCard } from './results.js';
 import { paginate } from '../domain/audience.js';
-import { STATUS, TYPE, displayName, isTestCampaign, liveExports, setCampaignType } from '../domain/campaign.js';
+import { STATUS, TYPE, displayName, isTestCampaign, liveExports, setCampaignType, methodName } from '../domain/campaign.js';
 import { sanitizeHtml, htmlToText } from '../domain/sanitize.js';
 import {
   RESULT, MERGO_SENT, overview, historyRow, emptyHistoryFilters, filterHistory, sortHistory,
@@ -138,7 +138,7 @@ export function mountHistory({ campaigns, navigate, loadDemo }) {
       : c.status === STATUS.EXPORTED ? 'Locked since export: this is the content the spreadsheet was made for.' : 'Current content. It is locked when the campaign is exported.';
 
     $('#hvFacts').innerHTML = [
-      ['Campaign type', esc(c.type)], ['Created', esc(fmtTime(c.createdAt))], ...(c.readyAt ? [['Marked Ready', esc(fmtTime(c.readyAt))]] : []), ...(c.exportedAt ? [['First exported', esc(fmtTime(c.exportedAt))]] : []),
+      ['Campaign type', esc(c.type)], ['Sending method', esc(methodName(c))], ['Created', esc(fmtTime(c.createdAt))], ...(c.readyAt ? [['Marked Ready', esc(fmtTime(c.readyAt))]] : []), ...(c.exportedAt ? [['First exported', esc(fmtTime(c.exportedAt))]] : []),
       ['Last change', esc(fmtTime(c.updatedAt))], ['Course', few(row.courses, 14)], ['Passing Out Year', few(row.years, 20)], ['Recipients', fmtN(row.recipients)],
       ['If College is empty', c.fallbacks?.College ? `"${esc(c.fallbacks.College)}"` : '<span class="muted">left blank</span>'],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');

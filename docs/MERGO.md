@@ -21,7 +21,7 @@ Mergo Mail Merge is a Google Workspace add-on. It runs inside Google Sheets, Gma
 
 ## Not documented, so not used
 
-- **No public API, webhook or Zapier integration.** An outside app cannot start a Mergo campaign or read its results. This tool will **not** try to automate Mergo.
+- **No API.** Mergo's help center says it ["doesn't have a dedicated API"](https://help.mergo.app/article/174-does-mergo-have-an-api) (checked 28 December 2026). We found no webhook or Zapier integration either. An outside app cannot start a Mergo campaign or read its results. This tool will **not** try to automate Mergo.
 - **Importing Excel (.xlsx) or CSV straight into Mergo.** The Marketplace listing mentions Excel and CSV, but the help center describes only Google Sheets. The supported path is therefore: open the .xlsx in Google Sheets, then run Mergo there.
 - **The values Mergo writes in "Merge status", and the format of "Merge date".** The app shows both exactly as written and never maps them to statuses of its own. The live test saw `SENT` and no Merge date column (see below).
 - **Exporting the tracking report** (opens, clicks, bounces). Those numbers stay in Mergo. This tool will not show them.

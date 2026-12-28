@@ -8,3 +8,5 @@ test-results/
 playwright-report/
 # Exported recipient sheets can hold candidate emails: keep them out of git
 exports/
+# Direct Email database: holds Candidate data and password hashes
+server/data/

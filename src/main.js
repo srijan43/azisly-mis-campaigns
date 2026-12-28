@@ -5,6 +5,7 @@ import { $, $$, toast } from './views/ui.js';
 import { createLocalCandidateStore } from './services/candidates/local.js';
 import { createLocalCampaignStore } from './services/campaigns/local.js';
 import { createLocalOptOutStore } from './services/optouts/local.js';
+import { directApi } from './services/direct.js';
 import { mountAudience } from './views/audience.js';
 import { mountBuilder } from './views/builder.js';
 import { mountHistory } from './views/history.js';
@@ -27,7 +28,7 @@ function navigate(hash, replace = false) {
 }
 
 const audience = mountAudience({ store, storage, onCreateCampaign: () => navigate('builder') });
-const builder = mountBuilder({ store, campaigns, optouts, storage, navigate });
+const builder = mountBuilder({ store, campaigns, optouts, storage, navigate, directApi });
 
 /** Fills an empty workspace with the founder demonstration (docs/DEMO.md). */
 async function loadDemo() {

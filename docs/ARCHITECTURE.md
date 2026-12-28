@@ -1,5 +1,7 @@
 # Architecture
 
+This describes the page and the Mergo method. The optional Direct Email server is described in [DIRECT-EMAIL.md](DIRECT-EMAIL.md).
+
 A standalone prototype of a Bulk Email Campaign tool for Azisly MIS. It uses the same stack as the MIS (plain HTML/CSS/JS with Vite, SheetJS, Node tests and Playwright) and no framework. It is built to move into the MIS later with little change.
 
 ## Layers

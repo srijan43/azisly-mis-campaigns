@@ -146,6 +146,7 @@ export function markReady(c, now) {
 }
 
 export function backToDraft(c, now) {
+  if (isDirect(c)) throw new Error('This campaign is in Direct Email. Withdraw it there first.');
   if (c.status !== STATUS.READY) throw new Error(`Only a Ready campaign can go back to Draft (this one is ${c.status}).`);
   return { ...c, status: STATUS.DRAFT, readyAt: null, updatedAt: now };
 }
@@ -154,7 +155,7 @@ export const displayName = c => String(c.name ?? '').trim() || 'Untitled campaig
 
 /* ---------------- Mergo export (Phase 4) ---------------- */
 
-export const canExport = c => c.status === STATUS.READY || c.status === STATUS.EXPORTED;
+export const canExport = c => !isDirect(c) && (c.status === STATUS.READY || c.status === STATUS.EXPORTED);
 /** The recipient spreadsheet is only for Production campaigns, so a real send is always in the metrics. */
 export const canExportLive = c => canExport(c) && !isTestCampaign(c);
 export const liveExports = c => (c.exports || []).filter(e => e.kind === 'live');
@@ -165,6 +166,7 @@ export const lastLiveExport = c => liveExports(c).at(-1) || null;
  * authorised addresses) leaves the status as it is. record: { id, kind, at, file, rows, excluded, neutralised, samples? }
  */
 export function recordExport(c, record) {
+  if (isDirect(c)) throw new Error('This campaign is in Direct Email, so it cannot be exported for Mergo. Withdraw it there first.');
   if (!canExport(c)) throw new Error('Only a Ready campaign can be exported. Review it and mark it Ready first.');
   if (!['live', 'test'].includes(record.kind)) throw new Error('Unknown export kind');
   if (record.kind === 'live' && !canExportLive(c)) throw new Error('A Test campaign can only make test spreadsheets. Change its type to Production first.');
@@ -192,6 +194,7 @@ export const isTestCampaign = c => c.type === TYPE.TEST;
  */
 export function setCampaignType(c, type, now) {
   if (!Object.values(TYPE).includes(type)) throw new Error('Unknown campaign type');
+  if (isDirect(c)) throw new Error('This campaign is in Direct Email. Withdraw it there to change its type.');
   return { ...c, type, updatedAt: now };
 }
 
@@ -206,4 +209,33 @@ export function migrateCampaign(c) {
   const kinds = (c.exports || []).map(e => e.kind);
   const test = typeof isTest === 'boolean' ? isTest : kinds.includes('test') && !kinds.includes('live');
   return { ...rest, type: test ? TYPE.TEST : TYPE.PRODUCTION };
+}
+
+/* ---------------- Sending method (Direct Email, Phase 1) ---------------- */
+
+/** channel is 'direct' while Direct Email holds the campaign. Campaigns without it use Mergo, as before. */
+export const CHANNEL = { DIRECT: 'direct' };
+export const isDirect = c => c.channel === CHANNEL.DIRECT;
+export const methodName = c => (isDirect(c) ? 'Direct Email' : liveExports(c).length ? 'Mergo' : 'Not chosen yet');
+
+/** Gives a Ready campaign to Direct Email. Refused once its recipient spreadsheet was downloaded: Mergo may have sent it. */
+export function lockToDirect(c, now) {
+  if (isDirect(c)) return c;
+  if (liveExports(c).length) throw new Error('The recipient spreadsheet was already downloaded for Mergo. Sending it here too could email people twice.');
+  if (c.status !== STATUS.READY) throw new Error('Only a Ready campaign can use Direct Email.');
+  return { ...c, channel: CHANNEL.DIRECT, updatedAt: now };
+}
+
+/** Takes the campaign back from Direct Email. The caller first asks the server, which refuses after a real send. */
+export function releaseDirect(c, now) {
+  const { channel, ...rest } = c;
+  return channel ? { ...rest, updatedAt: now } : c;
+}
+
+/** Stops an old copy (another tab) from using both methods for one campaign. Checked by the store on every save. */
+export function assertOneChannel(stored, next) {
+  if (!stored) return;
+  if ((isDirect(stored) && liveExports(next).length > liveExports(stored).length) || (isDirect(next) && liveExports(stored).length)) {
+    throw new Error('This campaign already uses the other sending method. Reload the page.');
+  }
 }

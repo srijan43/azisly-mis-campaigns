@@ -11,6 +11,18 @@ Work one phase at a time. Each phase ends with tests, a git commit and a stop fo
 | 5. Campaign management | Overview cards (total, Draft, Exported, reported as SENT by Mergo); history table with search, status, result and test filters, and sorting; read-only details (content, recipient snapshot, export history, results, status breakdown, separate test section); test campaigns left out of the overview | Unit: metrics, test exclusion, repeat downloads, result status, search, filters, sorting. e2e (`tests/e2e-history.mjs`): cards, table, filters, details, test marking, tablet and mobile layouts. | Done (6ad22a4) |
 | 6. Design and validation | Explicit Production and Test types with migration; design review; end-to-end, security and storage audit; demo workspace, files and script; README, roadmap and audit report | Unit: types, migration, storage safety, opt-outs, demo data. e2e (`tests/e2e-demo.mjs`): the founder demo, audit cases, every screen at 4 widths. | Built; waiting for final approval |
 
+### Direct Email
+
+Express and SQLite during development; PostgreSQL/Supabase can replace SQLite later. Details: [DIRECT-EMAIL.md](DIRECT-EMAIL.md).
+
+| Phase | Deliverables | Emails | Status |
+|---|---|---|---|
+| D1. Foundation | Local server, admin sign-in, consent, approval, background worker, fake sender, statuses, duplicate prevention, Mergo lock | None | Built; waiting for review |
+| D2. Gmail | OAuth, encrypted token, Gmail sender | Authorised test recipients only | Needs approval |
+| D3. Tracking | Bounces, replies, one-click unsubscribe | Authorised test recipients only | Needs approval |
+| D4. Database and validation | Move to Supabase/PostgreSQL and MIS login, security review | Authorised test recipients only | Needs approval |
+| D5. Pilot | Small group with recorded consent | Real, small | Needs separate approval |
+
 ## Open questions
 
 1. ~~Reusing the MIS cleaning rules~~: approved and done in Phase 2. It is an unchanged copy, and a test checks it against the MIS file.

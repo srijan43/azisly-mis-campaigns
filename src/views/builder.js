@@ -5,18 +5,19 @@ import { $, $$, esc, fmtN, plural, toast, ask, fmtTime } from './ui.js';
 import { loadAudienceHandoff, clearAudienceHandoff } from '../services/handoff.js';
 import {
   createCampaign, updateCampaign, applyTemplate, removeRecipient, restoreRecipients, validateCampaign,
-  markReady, backToDraft, isLocked, displayName, isTestCampaign, setCampaignType, liveExports, STATUS, TYPE, LIMITS,
+  markReady, backToDraft, isLocked, displayName, isTestCampaign, isDirect, setCampaignType, liveExports, STATUS, TYPE, LIMITS,
 } from '../domain/campaign.js';
 import { TEMPLATES, templateById } from '../domain/templates.js';
 import { VARIABLES, token, renderText, renderHtml } from '../domain/personalise.js';
 import { sanitizeHtml, safeHref, htmlToText } from '../domain/sanitize.js';
 import { mountMergo } from './mergo.js';
+import { mountDirect } from './direct.js';
 import { previewDoc, autoFit } from './frame.js';
 
 const REC_PAGE = 10;
 const now = () => new Date().toISOString();
 
-export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
+export function mountBuilder({ store, campaigns, optouts, storage, navigate, directApi }) {
   const S = { c: null, tab: 'content', pv: 0, recPage: 0, recQ: '', lastField: 'body', range: null, dirty: false, saveTimer: null, pvTimer: null };
   const body = $('#cBody'), subject = $('#cSubject'), name = $('#cName'), fb = $('#fbCollege');
   // Saves a changed campaign at once, then redraws. If saving fails, the old campaign stays and the error is thrown.
@@ -34,6 +35,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
     optouts, storage,
     onOptOuts: set => { S.optOut = set; if (S.c) renderPreview(); },
   });
+  const direct = mountDirect({ api: directApi, getCampaign: () => S.c, flush, commit, optouts });
 
   /* ================= routing ================= */
   async function render(param) {
@@ -59,6 +61,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
 
   async function showList() {
     S.c = null;
+    direct.render(false);
     $('#bEdit').hidden = true;
     $('#bList').hidden = false;
     const list = await campaigns.list();
@@ -77,6 +80,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
     const b = e.target.closest('[data-del]');
     if (!b) return;
     const c = await campaigns.get(b.dataset.del);
+    if (c && isDirect(c)) { toast('This campaign is in Direct Email. Open it and withdraw it there first.', 'err'); return; }
     if (!c || !(await ask('Delete this campaign?', `"${displayName(c)}" will be removed from this browser. This can't be undone.`, 'Delete campaign', { danger: true }))) return;
     await campaigns.remove(c.id);
     toast('Campaign deleted');
@@ -346,7 +350,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
     const notes = [];
     if (missing.length) notes.push(`${r.name} has no ${missing.join(', ')}${missing.every(t => c.fallbacks?.[t]) ? ': the fallback text is shown' : ''}.`);
     if (bad.length) notes.push(`Not supported: ${bad.join(', ')}.`);
-    if (S.optOut?.has(String(r.email).trim().toLowerCase())) notes.push(`${r.name} is on the opt-out list and is left out of the Mergo spreadsheet.`);
+    if (S.optOut?.has(String(r.email).trim().toLowerCase())) notes.push(`${r.name} is on the opt-out list and is left out of ${isDirect(c) ? 'Direct Email' : 'the Mergo spreadsheet'}.`);
     $('#pvNote').textContent = notes.join(' ');
   }
   autoFit($('#pvFrame'));
@@ -378,14 +382,18 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
     st.className = `status ${c.status.toLowerCase()}`;
     $('#cType').value = c.type;
     $('#cType').classList.toggle('test', isTestCampaign(c));
+    $('#cType').disabled = isDirect(c);
+    $('#pvFrom').textContent = isDirect(c) ? 'Azisly, through Direct Email (simulated)' : 'Your Gmail account, sent through Mergo';
   }
   function setLock() {
     const locked = isLocked(S.c);
     const exported = S.c.status === STATUS.EXPORTED;
-    $('#lockText').innerHTML = exported
+    $('#lockText').innerHTML = isDirect(S.c)
+      ? '<b>Direct Email.</b> This campaign is locked. To edit it or use Mergo, withdraw it on the Direct Email tab.'
+      : exported
       ? `<b>Exported ${esc(fmtTime(S.c.exportedAt))}.</b> The recipient spreadsheet may already be in Mergo, so this campaign stays locked. Exporting is not sending: whether it was sent shows only in Mergo's results.`
       : '<b>Ready.</b> This campaign is locked for the Mergo handoff. Move it back to Draft to make changes.';
-    $('#toDraft').hidden = exported;
+    $('#toDraft').hidden = exported || isDirect(S.c);
     name.readOnly = subject.readOnly = fb.readOnly = locked;
     body.contentEditable = locked ? 'false' : 'true';
     body.classList.toggle('locked', locked);
@@ -402,12 +410,16 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate }) {
     if (!b) return;
     S.tab = b.dataset.tab;
     $$('.tabs [data-tab]').forEach(x => x.setAttribute('aria-selected', String(x === b)));
+    const bar = b.parentElement;                         // on phones the tabs scroll sideways
+    bar.scrollLeft = b.offsetLeft - bar.offsetLeft - 4;
     $$('.tabpanel').forEach(p => { p.hidden = p.dataset.panel !== S.tab; });
     if (S.tab === 'review') renderReview();
+    direct.render(S.tab === 'direct');
   });
   function renderAll() {
     renderHeader(); renderSubjectCount(); renderTemplates(); renderRecipients(); renderReview(); renderPreview(); setLock();
     mergo.render();
+    direct.render(S.tab === 'direct');
   }
 
   return { render, flush, sync };
