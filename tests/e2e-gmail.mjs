@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import * as XLSX from 'xlsx';
 import { startGoogle } from './google-stub.js';
 import { readyCampaign, INTERNAL, INTERNAL_INBOXES } from './direct-helpers.js';
 import { readConfig } from '../server/config.js';
@@ -101,6 +102,41 @@ try {
   await page.click('#deSend'); check('the question says 2 emails', /2 real emails/.test(await yes()));
   await completed('Campaign');
   eq('only the selected people on the list got it', google.sent.slice(before).map(m => m.to).join(), [people[1].email, people[3].email].join());
+
+  console.log('Founder demo: upload, filter, select, send, track');
+  await server.stop(); await start({});
+  const book = rows => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Name', 'Phone', 'Mail ID', 'Course', 'Passing Out Year', 'College'], ...rows]), 'Candidates'); return { name: 'demo.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) }; };
+  const upload = async rows => { await page.setInputFiles('#fileIn', book(rows)); await page.waitForSelector('#demoNote:not([hidden])'); };
+  await page.goto(`${URL_}#audience`); await page.reload();
+  await upload(Array.from({ length: 21 }, (_, i) => [`Too Many ${'ABCDEFGHIJKLMNOPQRSTU'[i]}`, String(9200000000 + i), `many${i}@campus.internal`, 'BA', 2025, 'City College']));
+  check('a file with more than 20 is not added', (await text('#demoNote')).startsWith('Not added to the demo list'));
+  await upload([['Asha Rao', '9300000001', 'asha@campus.internal', 'MBA', 2025, 'City College'], ['Ravi Das', '9300000002', 'ravi@campus.internal', 'MBA', 2025, 'City College'],
+    ['Meena Paul', '9300000003', 'meena@campus.internal', 'MBA', 2024, 'City College'], ['Omar Khan', '9300000004', 'omar@campus.internal', 'BTech', 2025, 'City College'],
+    ['Fiction Person', '9300000005', 'fiction@example.com', 'MBA', 2025, 'City College'], ['No Mail', '9300000006', 'not an address', 'MBA', 2025, 'City College']]);
+  check('only valid, real Mail IDs are taken', (await text('#demoNote')).includes('4 Mail IDs from this file'), await text('#demoNote'));
+  await page.screenshot({ path: fileURLToPath(new URL('gmail-upload.png', OUT)), fullPage: true });
+  await page.click('[data-ms="course"]'); await page.check('[data-ms-opt="course"][value="MBA"]');
+  await page.click('[data-ms="year"]'); await page.check('[data-ms-opt="year"][value="2025"]');
+  await page.click('#selectAllBtn'); await page.click('#createBtn');
+  await page.waitForSelector('#bEdit:not([hidden])');
+  await page.fill('#cName', 'Founder demo'); await page.click('[data-tpl="career-opportunity"]');
+  await until(() => document.querySelector('#pvSubject').textContent.trim().length > 5);
+  await page.click('[data-tab="review"]'); await page.click('#markReady'); await yes();
+  await page.click('[data-tab="direct"]');
+  await until(() => document.querySelector('#deMode')?.textContent.includes('demo list (4 addresses)'));
+  check('the upload filled the demo list by itself', (await page.locator('#deMode li').allTextContents()).join() === ['asha', 'meena', 'omar', 'ravi'].map(n => `${n}@campus.internal`).join());
+  await page.click('#deSubmit'); await yes(); await until(() => document.querySelector('#deEligible')?.textContent === '2');
+  await page.check('#deConfirm'); await page.click('#deApprove'); await until(() => !document.querySelector('#deSend').disabled);
+  const from = google.sent.length;
+  await page.click('#deSend'); await yes(); await completed('Campaign');
+  eq('only MBA 2025 with a real address got it', google.sent.slice(from).map(m => m.to).sort().join(), 'asha@campus.internal,ravi@campus.internal');
+  const asha = google.sent.slice(from).find(m => m.to.startsWith('asha'));
+  google.receive({ from: asha.to, threadOf: asha, snippet: 'Interested' }); shift.ms += 61_000;
+  await until(() => document.querySelector('[data-de-count="Replied"]').textContent === '1');
+  check('the reply is tracked', true);
+  await page.screenshot({ path: fileURLToPath(new URL('gmail-founder-demo.png', OUT)), fullPage: true });
+  await page.click('[data-de-demo-clear]'); await yes(); await until(() => document.querySelector('#deMode').textContent.includes('Production sending is off'));
+  check('the demo list can be cleared', true);
   await page.goto(`${URL_}#builder/big/direct`); await page.reload(); await page.waitForSelector('#deRelease:not([hidden])');
 
   console.log('Opt-outs and withdrawal');

@@ -11,7 +11,7 @@ import { ConflictError } from './errors.js';
 
 const sql = f => readFileSync(new URL(f, import.meta.url), 'utf8');
 /** Applied in order; pragma user_version says how many a database already has. Never edit one that was released. */
-const MIGRATIONS = [sql('./schema.sql'), sql('./002-gmail.sql')];
+const MIGRATIONS = [sql('./schema.sql'), sql('./002-gmail.sql'), sql('./003-demo-list.sql')];
 const LEFT = MAY_HAVE_LEFT.map(s => `'${s}'`).join(', ');
 const J = JSON.stringify;
 const isUnique = e => /UNIQUE constraint failed/.test(e?.message);
@@ -138,6 +138,26 @@ export function openSqlite(file) {
     async removeSuppression(email, simulated, userId, at) {
       tx(() => { if (run('delete from suppressions where email = ? and simulated = ?', email, simulated ? 1 : 0)) log({ userId, action: 'remove opt-out', detail: email }, at); });
     },
+    /* ---------- demo list ---------- */
+    async demoEmails() { return all('select email from demo_list order by added_at, email').map(r => r.email); },
+    /** All of them or none. others: addresses that count towards max too. */
+    async addDemoEmails(emails, others, max, userId, at) {
+      tx(() => {
+        let n = 0;
+        for (const e of emails) n += run('insert into demo_list (email, added_by, added_at) values (?, ?, ?) on conflict do nothing', e, userId, at);
+        const total = new Set([...others, ...all('select email from demo_list').map(r => r.email)]).size;
+        if (total > max) throw new ConflictError(`The demo list holds at most ${max} addresses, and this would make ${total}. Nothing was added. Clear the list first.`);
+        if (n) log({ userId, action: 'add to demo list', detail: `${n} addresses` }, at);
+      });
+    },
+    async clearDemoEmails(userId, at) {
+      tx(() => {
+        if (one(`select 1 from runs where simulated = 0 and kind = 'campaign' and status = 'Sending'`)) throw new ConflictError('A campaign is still sending. Stop it first.');
+        const n = run('delete from demo_list');
+        if (n) log({ userId, action: 'clear demo list', detail: `${n} addresses` }, at);
+      });
+    },
+
     /** Emails that got, or may have got, this same content in another campaign. */
     async alreadySent(contentHash, campaignId, simulated) {
       return new Set(all(`select distinct email from messages where content_hash = ? and campaign_id <> ? and kind = 'campaign' and simulated = ? and status in (${LEFT})`, contentHash, campaignId, simulated ? 1 : 0).map(r => r.email));

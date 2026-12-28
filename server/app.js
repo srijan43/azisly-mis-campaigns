@@ -80,6 +80,8 @@ export function createApp({ service, auth, mailbox = null, distDir = null, log =
   api.post('/google/disconnect', async (req, res) => { await mailbox?.disconnect(req.user); res.json({ ok: true }); });
   api.get('/optouts', async (req, res) => res.json(await service.listOptOuts()));
   api.post('/optouts/remove', async (req, res) => { await service.removeOptOut(req.user, req.body?.email, req.body?.simulated); res.json({ ok: true }); });
+  api.post('/demo-list', async (req, res) => res.json(await service.addDemo(req.user, req.body?.emails)));
+  api.post('/demo-list/clear', async (req, res) => res.json(await service.clearDemo(req.user)));
   api.use((req, res) => res.status(404).json({ error: 'Not found.' }));
   app.use('/api', api);
 

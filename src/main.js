@@ -5,6 +5,7 @@ import { $, $$, toast } from './views/ui.js';
 import { createLocalCandidateStore } from './services/candidates/local.js';
 import { createLocalCampaignStore } from './services/campaigns/local.js';
 import { createLocalOptOutStore } from './services/optouts/local.js';
+import { createDemoList } from './services/demolist.js';
 import { directApi } from './services/direct.js';
 import { mountAudience } from './views/audience.js';
 import { mountBuilder } from './views/builder.js';
@@ -21,14 +22,15 @@ catch (err) {
 const store = createLocalCandidateStore(storage);
 const campaigns = createLocalCampaignStore(storage);
 const optouts = createLocalOptOutStore(storage);
+const demoList = createDemoList(storage);
 
 function navigate(hash, replace = false) {
   if (replace) location.replace(`#${hash}`);
   else location.hash = hash;
 }
 
-const audience = mountAudience({ store, storage, onCreateCampaign: () => navigate('builder') });
-const builder = mountBuilder({ store, campaigns, optouts, storage, navigate, directApi });
+const audience = mountAudience({ store, storage, demoList, onCreateCampaign: () => navigate('builder') });
+const builder = mountBuilder({ store, campaigns, optouts, storage, navigate, directApi, demoList });
 
 /** Fills an empty workspace with the founder demonstration (docs/DEMO.md). */
 async function loadDemo() {

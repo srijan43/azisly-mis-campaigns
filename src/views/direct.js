@@ -10,8 +10,8 @@ const PAGE = 10;
 const CLS = { Accepted: 'g', Replied: 'g', Failed: 'r', Bounced: 'r', Unknown: 'a', Unsubscribed: 'a' };
 const simTag = on => (on ? ' <span class="tag a">Simulated</span>' : '');
 
-export function mountDirect({ api, getCampaign, flush, commit, optouts, onOptOuts }) {
-  const S = { active: false, session: null, view: null, busy: false, timer: null, msgPage: 0, filter: '', shown: '', synced: '' };
+export function mountDirect({ api, demoList, getCampaign, flush, commit, optouts, onOptOuts }) {
+  const S = { active: false, session: null, view: null, busy: false, timer: null, msgPage: 0, filter: '', shown: '', synced: '', demoTried: '', demoError: '' };
   const now = () => new Date().toISOString();
   const show = (sel, on) => { $(sel).hidden = !on; };
   const error = m => { $('#deErr').textContent = m || ''; show('#deErr', !!m); };
@@ -29,6 +29,22 @@ export function mountDirect({ api, getCampaign, flush, commit, optouts, onOptOut
     S.synced = key;
   }
 
+  /** Mail IDs of uploaded spreadsheets go to the server's demo list. Production sending does not use it. */
+  async function syncDemo(session) {
+    const list = demoList.list(), key = list.join();
+    if (!list.length || session.settings.simulated || key === S.demoTried) return;
+    S.demoTried = key; S.demoError = '';
+    if (session.settings.productionSending) return demoList.clear();
+    try {
+      session.settings = await api.addDemo(list);
+      demoList.clear(); S.demoTried = '';
+      toast(`✔ Demo list: ${plural(session.settings.demoRecipients.length, 'address', 'addresses')}`, 'ok');
+    } catch (e) {
+      if (e.status === 0) { S.demoTried = ''; throw e; }
+      S.demoError = e.message;                           // kept waiting: added after the list is cleared
+    }
+  }
+
   /** Loads the session and the campaign's state on the server, then draws the tab. */
   async function load() {
     clearTimeout(S.timer);
@@ -38,6 +54,7 @@ export function mountDirect({ api, getCampaign, flush, commit, optouts, onOptOut
     let session = null, view = null, down = false, problem = '';
     try {
       session = await api.session();
+      if (session.user) await syncDemo(session);
       if (session.user && isDirect(c)) { await syncOptOuts(); view = await api.view(c.id); }
     } catch (e) {
       if (e.status === 0) down = true;
@@ -99,11 +116,14 @@ export function mountDirect({ api, getCampaign, flush, commit, optouts, onOptOut
 
   function drawMode(set) {
     const b = set.mailbox;
+    const demoOpen = $('#deMode details')?.open;
     show('#deMode', set.simulated || !set.productionSending || !!set.demoRecipients.length || !!set.pausedUntil);
     $('#deMode').innerHTML = set.simulated ? '<b>Simulation only.</b> A fake sender makes up every result. No email leaves this computer.'
       : set.pausedUntil ? `<b>Sending is paused until ${esc(fmtTime(set.pausedUntil))}.</b> ${esc(set.pauseReason)} It continues by itself.`
-        : set.demoRecipients.length ? `<b>Demo sending.</b> A campaign emails only the selected Candidates who are on the demo list (${plural(set.demoRecipients.length, 'address', 'addresses')}). Everyone else is left out.`
-          : '<b>Production sending is off.</b> Real emails go only to the authorised test recipients.';
+        : set.demoRecipients.length ? `<b>Demo sending.</b> A campaign emails only the selected Candidates who are on the demo list (${plural(set.demoRecipients.length, 'address', 'addresses')}). Everyone else is left out.
+          <details class="excl"${demoOpen ? ' open' : ''}><summary>Show the demo list</summary><ul class="plain">${set.demoRecipients.map(e => `<li>${esc(e)}</li>`).join('')}</ul></details>${set.demoUploaded ? '<button class="link" type="button" data-de-demo-clear>Clear the uploaded addresses</button>' : ''}`
+          : '<b>Production sending is off.</b> Real emails go only to the authorised test recipients. For a demo, upload an .xlsx file on the Audience page: its Mail IDs form the demo list.';
+    if (S.demoError) $('#deMode').insertAdjacentHTML('beforeend', `<p class="small"><b>${esc(S.demoError)}</b></p>`);
     show('#deMailbox', !!b);
     if (!b) return;
     $('#deBoxBadge').innerHTML = b.connected ? '<span class="tag g">Connected</span>' : `<span class="tag a">${b.email ? 'Sign in again' : 'Not connected'}</span>`;
@@ -247,6 +267,15 @@ export function mountDirect({ api, getCampaign, flush, commit, optouts, onOptOut
   $('#deDisconnect').addEventListener('click', () => act(async () => {
     if (await ask('Disconnect the Gmail mailbox?', 'Nothing more can be sent, and replies, bounces and unsubscribes are no longer read. The test must be confirmed again after connecting.', 'Disconnect', { danger: true })) await api.disconnect();
   }));
+
+  $('#deMode').addEventListener('click', e => {
+    if (!e.target.closest('[data-de-demo-clear]')) return;
+    act(async () => {
+      if (!(await ask('Clear the demo list?', 'Campaigns can no longer reach the people from uploaded files. Candidates and campaigns stay.', 'Clear', { danger: true }))) return;
+      await api.clearDemo();
+      S.demoTried = '';
+    });
+  });
 
   $('#deFilter').innerHTML = `<option value="">All statuses</option>${Object.values(MSG).map(s => `<option>${s}</option>`).join('')}`;
   $('#deFilter').addEventListener('change', e => { S.filter = e.target.value; S.msgPage = 0; drawRuns(S.view); });

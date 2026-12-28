@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { MSG, KIND } from '../src/domain/direct.js';
 import { buildEmail } from './email/message.js';
-import { sendingProblem } from './service.js';
+import { sendingProblem, demoList } from './service.js';
 
 const DAY_MS = 86_400_000, NEWS_DAYS = 180;
 
@@ -13,7 +13,7 @@ export function createWorker({ repo, sender, config, clock = () => new Date(), l
 
   /** Opt-outs and duplicates can change after the approval, so they are checked again for every email. */
   async function problem(m) {
-    const gate = sendingProblem({ message: m, sender, config });
+    const gate = sendingProblem({ message: m, sender, config, demo: await demoList({ repo, config }) });
     if (gate) return gate;
     if ((await repo.suppressedEmails(m.simulated)).has(m.email)) return 'Opted out';
     if (m.kind === KIND.TEST) return '';

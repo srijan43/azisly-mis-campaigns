@@ -6,6 +6,7 @@ import {
   selectIds, deselectIds, toggleId, selectAllFiltered, selectionState, pruneSelection, resolveRecipients,
 } from '../domain/audience.js';
 import { analyseImport } from '../domain/importer.js';
+import { MAX_DEMO_RECIPIENTS } from '../domain/direct.js';
 // SheetJS is large: load it only when a file is read or built.
 const excel = () => import('../services/excel.js');
 import { storageUsage } from '../services/storage.js';
@@ -18,7 +19,7 @@ const MS = {
   year: { el: '#msYear', label: 'Passing Out Year', key: 'years', facet: 'years', parse: Number },
 };
 
-export function mountAudience({ store, storage, onCreateCampaign }) {
+export function mountAudience({ store, storage, demoList, onCreateCampaign }) {
   const S = { all: [], filters: emptyFilters(), page: 0, sel: new Set(), open: null, busy: false };
 
   /* ---------- data ---------- */
@@ -66,6 +67,7 @@ export function mountAudience({ store, storage, onCreateCampaign }) {
       const summary = { ...result.summary, imported: added.length, dup: result.rows.filter(r => r.status === 'dup').length };
       renderSummary(name, summary, result.rows);
       await reload();
+      fillDemoList(result.rows);
       toast(added.length ? `✔ ${plural(added.length, 'Candidate')} imported` : 'No new Candidates imported', added.length ? 'ok' : '');
     } catch (err) {
       console.warn(err);
@@ -74,6 +76,16 @@ export function mountAudience({ store, storage, onCreateCampaign }) {
       S.busy = false;
       $('#fileIn').value = '';
     }
+  }
+
+  /** Direct Email may reach the people of an uploaded file during a demo. Rows uploaded before count too. */
+  function fillDemoList(rows) {
+    const stored = new Set(S.all.map(c => c.email));
+    const { found, added } = demoList.add(rows.filter(r => r.status !== 'fix').map(r => r.row['Mail ID']).filter(e => stored.has(e)));
+    $('#demoNote').hidden = !found;
+    $('#demoNote').className = `notice ${added ? 'info' : 'warn'}`;
+    $('#demoNote').innerHTML = added ? `<b>Demo list.</b> ${plural(found, 'Mail ID')} from this file will be added when you open Direct Email. Selected Candidates on that list get real emails, so upload only people who agreed.`
+      : `<b>Not added to the demo list.</b> It holds at most ${MAX_DEMO_RECIPIENTS} addresses. Upload a smaller file, or clear the list on the Direct Email tab and upload again.`;
   }
 
   function renderSummary(name, s, rows) {
@@ -273,6 +285,7 @@ export function mountAudience({ store, storage, onCreateCampaign }) {
   $('#dlgNo').addEventListener('click', () => $('#confirmDlg').close());
   $('#dlgYes').addEventListener('click', async () => {
     await store.clear();
+    demoList.clear();
     clearAudienceHandoff(storage);
     S.sel = new Set();
     $('#confirmDlg').close();

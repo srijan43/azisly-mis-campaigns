@@ -27,7 +27,7 @@ async function serve(t) {
 }
 
 const ROUTES = [['PUT', '/campaigns/c1'], ['GET', '/campaigns/c1'], ['POST', '/campaigns/c1/approve'], ['POST', '/campaigns/c1/send'], ['POST', '/campaigns/c1/runs/r/stop'],
-  ['POST', '/campaigns/c1/runs/r/resume'], ['POST', '/campaigns/c1/messages/m/check'], ['POST', '/campaigns/c1/release'], ['POST', '/campaigns/c1/runs/r/verify'], ['POST', '/google/connect'], ['POST', '/google/disconnect'], ['GET', '/optouts'], ['POST', '/optouts'], ['POST', '/optouts/remove']];
+  ['POST', '/campaigns/c1/runs/r/resume'], ['POST', '/campaigns/c1/messages/m/check'], ['POST', '/campaigns/c1/release'], ['POST', '/campaigns/c1/runs/r/verify'], ['POST', '/google/connect'], ['POST', '/google/disconnect'], ['GET', '/optouts'], ['POST', '/optouts'], ['POST', '/optouts/remove'], ['POST', '/demo-list'], ['POST', '/demo-list/clear']];
 
 test('nobody without an admin session reaches any route', async t => {
   const s = await serve(t);

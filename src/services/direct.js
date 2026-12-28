@@ -34,5 +34,7 @@ export const directApi = {
   disconnect: () => call('POST', '/google/disconnect'),
   optOuts: () => call('GET', '/optouts'),
   addOptOuts: list => call('POST', '/optouts', { optOuts: list }),
+  addDemo: emails => call('POST', '/demo-list', { emails }),
+  clearDemo: () => call('POST', '/demo-list/clear'),
   removeOptOut: (email, simulated) => call('POST', '/optouts/remove', { email, simulated }),
 };

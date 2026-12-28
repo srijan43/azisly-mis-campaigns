@@ -166,6 +166,30 @@ test('demo list: it also limits production sending, and is checked again before 
   assert.equal((await x.service.view('c1')).approval.valid, false);   // more people than were approved
 });
 
+test('demo list: filled from an upload, at most 20, only while production sending is off', async t => {
+  const x = await setup(t), mails = INTERNAL.slice(0, 25).map(c => c.email), s = x.service;
+  await x.repo.verifyMailbox(x.g.email, 'c1', x.user.id, x.clock().toISOString());
+  const v = await x.submit();
+  assert.equal(v.eligible, 4);
+  await assert.rejects(x.start(), refused(403));           // no list yet
+  await assert.rejects(s.addDemo(x.user, mails.slice(0, 21)), /at most 20/);
+  assert.deepEqual(await x.repo.demoEmails(), []);         // all or nothing
+  for (const bad of [null, ['nobody'], ['a@example.com'], ['=1+1@x.internal']]) await assert.rejects(s.addDemo(x.user, bad), refused(400));
+  await s.addDemo(x.user, [mails[1].toUpperCase(), mails[1], mails[9]]);
+  const set = await s.addDemo(x.user, [mails[1]]);         // the same file again
+  assert.deepEqual([[...set.demoRecipients].sort(), set.demoUploaded], [[mails[1], mails[9]].sort(), 2]);
+  await assert.rejects(x.start(), refused(409));           // fewer people than approved
+  const w = await s.view('c1');
+  await s.approve(x.user, 'c1', { approvalHash: w.approvalHash, count: 1, confirmed: true });
+  await x.start();
+  await assert.rejects(s.clearDemo(x.user), /still sending/);
+  await x.rounds();
+  assert.deepEqual(x.g.sent.map(m => m.to), [mails[1]]);
+  assert.deepEqual((await s.clearDemo(x.user)).demoRecipients, []);
+  const on = await setup(t, ON);
+  await assert.rejects(on.service.addDemo(on.user, [mails[0]]), refused(409));
+});
+
 test('demo list: wrong, example or too many addresses stop the server', () => {
   const read = v => () => readConfig({ DIRECT_DEMO_RECIPIENTS: v });
   assert.deepEqual(readConfig({}).demoRecipients, []);

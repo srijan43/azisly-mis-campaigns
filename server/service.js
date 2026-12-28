@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto';
 import { TYPE, LIMITS, STATUS, validateCampaign, snapshotRecipient } from '../src/domain/campaign.js';
 import { sanitizeHtml } from '../src/domain/sanitize.js';
 import { normaliseTags } from '../src/domain/personalise.js';
-import { isMailId, normEmail } from '../src/domain/mergo.js';
-import { KIND, MSG, RUN, eligibility, statusCounts } from '../src/domain/direct.js';
+import { isMailId, isFormulaLike, normEmail } from '../src/domain/mergo.js';
+import { KIND, MSG, RUN, MAX_DEMO_RECIPIENTS, eligibility, isExampleAddress, statusCounts } from '../src/domain/direct.js';
 import { ConflictError } from './db/errors.js';
 import { SCENARIOS } from './senders/fake.js';
 
@@ -22,17 +22,20 @@ const str = (v, max, label) => {
 };
 const fallbackList = f => Object.entries(f).sort(([a], [b]) => (a < b ? -1 : 1));
 
+/** The people a demo may reach: from .env and from uploaded spreadsheets. */
+export const demoList = async ({ repo, config }) => [...new Set([...config.demoRecipients, ...await repo.demoEmails()])];
+
 /**
  * Whether this sender may handle this message at all. The last gate before every send:
  * a real sender may only email authorised test recipients and, in a campaign, the people on the demo list.
  * Everybody else needs production sending on and an empty demo list.
  * Returns the reason for refusing, or ''.
  */
-export function sendingProblem({ message, sender, config }) {
+export function sendingProblem({ message, sender, config, demo = config.demoRecipients }) {
   if (message.simulated !== sender.simulated) return 'This run was made for another sender';
   if (message.kind === KIND.TEST) return config.testRecipients.includes(message.email) ? '' : 'Not an authorised test recipient';
   if (sender.simulated) return '';
-  if (config.demoRecipients.length) return config.demoRecipients.includes(message.email) ? '' : 'Not on the demo list';
+  if (demo.length) return demo.includes(message.email) ? '' : 'Not on the demo list';
   return config.productionSending === true ? '' : 'Production sending is off';
 }
 
@@ -46,8 +49,8 @@ export function createService({ repo, sender, mailbox = null, config, clock = ()
     return c;
   }
   async function check(c) {
-    const [suppressed, alreadySent, { account }] = await Promise.all([repo.suppressedEmails(sender.simulated), repo.alreadySent(c.contentHash, c.id, sender.simulated), senderState()]);
-    const e = eligibility(c.recipients, { suppressed, alreadySent, real: !sender.simulated, only: !sender.simulated && config.demoRecipients.length ? new Set(config.demoRecipients) : null });
+    const [demo, suppressed, alreadySent, { account }] = await Promise.all([demoList({ repo, config }), repo.suppressedEmails(sender.simulated), repo.alreadySent(c.contentHash, c.id, sender.simulated), senderState()]);
+    const e = eligibility(c.recipients, { suppressed, alreadySent, real: !sender.simulated, only: !sender.simulated && demo.length ? new Set(demo) : null });
     // What an approval covers: the sending mailbox, this version, its exact content and the exact people who will get it.
     const hash = sha([sender.name, account, c.id, c.version, c.type, c.contentHash, e.eligible.map(r => [r.email, r.name, r.course, r.passing_year, r.college])]);
     return { ...e, hash };
@@ -61,9 +64,9 @@ export function createService({ repo, sender, mailbox = null, config, clock = ()
   const api = {
     /** What the page may show about sending. */
     async settings() {
-      const s = await senderState();
+      const s = await senderState(), uploaded = sender.simulated ? [] : await repo.demoEmails();
       return {
-        simulated: sender.simulated, productionSending: config.productionSending, testRecipients: config.testRecipients, demoRecipients: sender.simulated ? [] : config.demoRecipients, dailyCap: config.dailyCap,
+        simulated: sender.simulated, productionSending: config.productionSending, testRecipients: config.testRecipients, demoRecipients: sender.simulated ? [] : await demoList({ repo, config }), demoUploaded: uploaded.length, dailyCap: config.dailyCap,
         scenarios: sender.simulated ? SCENARIOS : {}, mailbox: await mailbox?.status() ?? null, pausedUntil: s.pausedUntil ?? null, pauseReason: s.reason ?? '',
       };
     },
@@ -146,7 +149,7 @@ export function createService({ repo, sender, mailbox = null, config, clock = ()
         return api.view(id);
       }
       if (c.type !== TYPE.PRODUCTION) throw new Refusal(409, 'A Test campaign can only send to the test recipients.');
-      if (!sender.simulated && config.productionSending !== true && !config.demoRecipients.length) throw new Refusal(403, 'Production sending is off.');
+      if (!sender.simulated && config.productionSending !== true && !(await demoList({ repo, config })).length) throw new Refusal(403, 'Production sending is off.');
       if (!sender.simulated && !(await repo.getMailbox())?.verifiedAt) throw new Refusal(403, 'Send a real test and confirm that it arrived first.');
       if (!c.approval) throw new Refusal(409, 'Approve this campaign first.');
       const e = await check(c);
@@ -177,6 +180,24 @@ export function createService({ repo, sender, mailbox = null, config, clock = ()
       try { found = await sender.find(m); } catch { throw new Refusal(502, 'The provider did not answer. Try again later.'); }
       if (found) await repo.moveMessage(m.id, MSG.ACCEPTED, { source: 'provider', at: now(), detail: m.simulated ? 'Simulated: found at the provider' : 'Found at the provider', providerId: found.providerId, threadId: found.threadId });
       return api.view(id);
+    },
+
+    /**
+     * Adds Mail IDs of an uploaded spreadsheet to the demo list. Only while production sending is off. The other
+     * safeguards stay: the confirmed real test, the approval, opt-outs and the size limit.
+     */
+    async addDemo(user, emails) {
+      if (sender.simulated) throw new Refusal(409, 'The fake sender has no demo list.');
+      if (config.productionSending === true) throw new Refusal(409, 'Production sending is on, so uploads do not fill the demo list.');
+      if (!Array.isArray(emails) || emails.length > 1000) throw new Refusal(400, 'The list of addresses is missing or too long.');
+      const list = [...new Set(emails.map(e => normEmail(e)))];
+      if (list.some(e => e.length > 254 || !isMailId(e) || isFormulaLike(e) || isExampleAddress(e))) throw new Refusal(400, 'The list holds an address that cannot be used.');
+      await conflict(() => repo.addDemoEmails(list, config.demoRecipients, MAX_DEMO_RECIPIENTS, user.id, now()));
+      return api.settings();
+    },
+    async clearDemo(user) {
+      await conflict(() => repo.clearDemoEmails(user.id, now()));
+      return api.settings();
     },
 
     /** Adds the page's opt-out list to the server's. It never removes anybody. */

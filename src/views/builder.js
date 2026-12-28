@@ -17,7 +17,7 @@ import { previewDoc, autoFit } from './frame.js';
 const REC_PAGE = 10;
 const now = () => new Date().toISOString();
 
-export function mountBuilder({ store, campaigns, optouts, storage, navigate, directApi }) {
+export function mountBuilder({ store, campaigns, optouts, storage, navigate, directApi, demoList }) {
   const S = { c: null, tab: 'content', pv: 0, recPage: 0, recQ: '', lastField: 'body', range: null, dirty: false, saveTimer: null, pvTimer: null };
   const body = $('#cBody'), subject = $('#cSubject'), name = $('#cName'), fb = $('#fbCollege');
   // Saves a changed campaign at once, then redraws. If saving fails, the old campaign stays and the error is thrown.
@@ -35,7 +35,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
     optouts, storage,
     onOptOuts: set => { S.optOut = set; if (S.c) renderPreview(); },
   });
-  const direct = mountDirect({ api: directApi, getCampaign: () => S.c, flush, commit, optouts, onOptOuts: () => { if (S.c) mergo.render(); } });
+  const direct = mountDirect({ api: directApi, demoList, getCampaign: () => S.c, flush, commit, optouts, onOptOuts: () => { if (S.c) mergo.render(); } });
 
   /* ================= routing ================= */
   /** tab: opens this tab, for example after the Google sign-in. */
