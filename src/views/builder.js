@@ -5,11 +5,12 @@ import { $, $$, esc, fmtN, plural, toast, ask, fmtTime } from './ui.js';
 import { loadAudienceHandoff, clearAudienceHandoff } from '../services/handoff.js';
 import {
   createCampaign, updateCampaign, applyTemplate, removeRecipient, restoreRecipients, validateCampaign,
-  markReady, backToDraft, isLocked, displayName, isTestCampaign, isDirect, setCampaignType, liveExports, STATUS, TYPE, LIMITS,
+  markReady, backToDraft, isLocked, displayName, isTestCampaign, isDirect, setCampaignType, liveExports, setSignature, hasSignature, addAttachment, removeAttachment, STATUS, TYPE, LIMITS,
 } from '../domain/campaign.js';
 import { TEMPLATES, templateById } from '../domain/templates.js';
 import { VARIABLES, token, renderText, renderHtml } from '../domain/personalise.js';
 import { sanitizeHtml, safeHref, htmlToText } from '../domain/sanitize.js';
+import { ACCEPT, ATTACH, HEAD_BYTES, checkFile, cleanName, fmtSize, listText, totalSize } from '../domain/attachments.js';
 import { mountMergo } from './mergo.js';
 import { mountDirect } from './direct.js';
 import { previewDoc, autoFit } from './frame.js';
@@ -17,7 +18,7 @@ import { previewDoc, autoFit } from './frame.js';
 const REC_PAGE = 10;
 const now = () => new Date().toISOString();
 
-export function mountBuilder({ store, campaigns, optouts, storage, navigate, directApi, demoList }) {
+export function mountBuilder({ store, campaigns, optouts, storage, navigate, directApi, demoList, files, signatures }) {
   const S = { c: null, tab: 'content', pv: 0, recPage: 0, recQ: '', lastField: 'body', range: null, dirty: false, saveTimer: null, pvTimer: null };
   const body = $('#cBody'), subject = $('#cSubject'), name = $('#cName'), fb = $('#fbCollege');
   // Saves a changed campaign at once, then redraws. If saving fails, the old campaign stays and the error is thrown.
@@ -35,14 +36,14 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
     optouts, storage,
     onOptOuts: set => { S.optOut = set; if (S.c) renderPreview(); },
   });
-  const direct = mountDirect({ api: directApi, demoList, getCampaign: () => S.c, flush, commit, optouts, onOptOuts: () => { if (S.c) mergo.render(); } });
+  const direct = mountDirect({ api: directApi, demoList, files, getCampaign: () => S.c, flush, commit, optouts, onOptOuts: () => { if (S.c) mergo.render(); } });
 
   /* ================= routing ================= */
   /** tab: opens this tab, for example after the Google sign-in. */
   async function render(param, tab) {
     await flush();
     const h = loadAudienceHandoff(storage);
-    if (h && h.candidateIds.length) {                    // "Create Campaign" on Audience: start a new draft
+    if (h && h.candidateIds.length) {                    // "Create Campaign" on the Candidates page: start a new draft
       clearAudienceHandoff(storage);
       const all = await store.listAll();
       const byId = new Map(all.map(c => [c.id, c]));
@@ -87,6 +88,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
     if (c && isDirect(c)) { toast('This campaign is in Direct Email. Open it and withdraw it there first.', 'err'); return; }
     if (!c || !(await ask('Delete this campaign?', `"${displayName(c)}" will be removed from this browser. This can't be undone.`, 'Delete campaign', { danger: true }))) return;
     await campaigns.remove(c.id);
+    files.remove((c.attachments || []).map(f => f.id)).catch(() => {});   // only frees space
     toast('Campaign deleted');
     showList();
   });
@@ -102,6 +104,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
     body.innerHTML = sanitizeHtml(c.bodyHtml);
     fb.value = c.fallbacks?.College ?? '';
     $('#rcSearch').value = '';
+    $('#atErr').textContent = '';
     $('#cSaved').textContent = `Saved ${fmtTime(c.updatedAt)}`;
     renderAll();
   }
@@ -147,6 +150,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
     S.c = updateCampaign(S.c, patch, now());
     scheduleSave();
     renderHeader();
+    renderSignature();
     schedulePreview();
   }
 
@@ -233,6 +237,104 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
     }
   });
 
+  /* ================= signature ================= */
+  const sigPick = $('#sigPick'), sigDlg = $('#sigDlg'), sigWhich = $('#sigWhich');
+  const options = (list, chosen) => list.map(s => `<option value="${esc(s.id)}"${s.id === chosen ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
+  function renderSignature() {
+    const list = signatures.list(), used = hasSignature(S.c) ? S.c.signature.id : '';
+    const gone = used && !list.some(s => s.id === used) ? `<option value="${esc(used)}" selected>Deleted signature</option>` : '';
+    sigPick.innerHTML = `<option value="">No signature</option>${options(list, used)}${gone}`;
+    sigPick.disabled = isLocked(S.c);
+  }
+  function useSignature(sig) {
+    const edited = S.c.signature && !hasSignature(S.c);
+    S.c = setSignature(S.c, sig, now());
+    body.innerHTML = S.c.bodyHtml;
+    S.range = null;                                      // the old cursor position is gone
+    scheduleSave();
+    renderAll();
+    if (edited && sig) toast('The earlier signature was changed by hand, so it stays in the text. Delete it there if you no longer need it.');
+  }
+  sigPick.addEventListener('change', () => {
+    if (!S.c || isLocked(S.c)) return;
+    const id = sigPick.value, sig = signatures.get(id);
+    if (id && !sig) return renderSignature();
+    useSignature(sig);
+  });
+
+  function showSignature(id) {
+    const s = signatures.get(id);
+    sigWhich.innerHTML = `${options(signatures.list(), s?.id)}<option value=""${s ? '' : ' selected'}>New signature</option>`;
+    $('#sigName').value = s?.name || '';
+    $('#sigText').value = s?.text || '';
+    $('#sigErr').textContent = '';
+    $('#sigDel').hidden = !s;
+  }
+  $('#sigEdit').addEventListener('click', () => { showSignature(sigPick.value || signatures.list()[0]?.id); sigDlg.showModal(); });
+  sigWhich.addEventListener('change', () => showSignature(sigWhich.value));
+  $('#sigNo').addEventListener('click', () => sigDlg.close());
+  $('#sigForm').addEventListener('submit', e => {
+    e.preventDefault();
+    let s;
+    try { s = signatures.save({ id: sigWhich.value || crypto.randomUUID(), name: $('#sigName').value, text: $('#sigText').value }); }
+    catch (err) { $('#sigErr').textContent = err.message; return; }
+    sigDlg.close();
+    if (S.c && !isLocked(S.c) && hasSignature(S.c) && S.c.signature.id === s.id) useSignature(s);
+    else renderSignature();
+    toast(`✔ Signature "${s.name}" saved`, 'ok');
+  });
+  $('#sigDel').addEventListener('click', async () => {
+    const s = signatures.get(sigWhich.value);
+    if (!s) return;
+    sigDlg.close();
+    if (!(await ask('Delete this signature?', `"${s.name}" leaves the list. Emails that already have it do not change.`, 'Delete signature', { danger: true }))) return;
+    try { signatures.remove(s.id); } catch (err) { toast(err.message, 'err'); return; }
+    renderSignature();
+    toast('Signature deleted');
+  });
+
+  /* ================= attachments ================= */
+  const fileIn = $('#atIn');
+  fileIn.accept = ACCEPT;
+  function renderAttachments() {
+    const list = S.c.attachments || [], locked = isLocked(S.c);
+    $('#atList').hidden = !list.length;
+    $('#atList').innerHTML = list.map(f => `<li><span class="mail">${esc(f.name)}</span> <span class="muted">${esc(fmtSize(f.size))}</span>
+      <button class="icon rm" type="button" data-at-rm="${esc(f.id)}" aria-label="Remove ${esc(f.name)}" title="Remove" ${locked ? 'disabled' : ''}>×</button></li>`).join('');
+    $('#atNote').textContent = list.length ? `${fmtSize(totalSize(list))} of ${fmtSize(ATTACH.total)} used. Every recipient gets ${list.length === 1 ? 'this file' : 'these files'}.` : `PDF, Word or Excel. At most ${ATTACH.files} files, ${fmtSize(ATTACH.total)} together.`;
+    $('#atBtn').disabled = locked;
+    $('#pvFilesRow').hidden = !list.length;
+    $('#pvFiles').textContent = listText(list);
+    $('#mgFiles').hidden = !list.length;
+    $('#mgFiles').innerHTML = `<b>Add the attachments to the Gmail draft yourself:</b> ${esc(list.map(f => f.name).join(', '))}. Neither the spreadsheet nor the copied body carries them. Check them in Mergo's test email.`;
+  }
+  $('#atBtn').addEventListener('click', () => fileIn.click());
+  fileIn.addEventListener('change', async () => {
+    const id = S.c?.id, picked = [...fileIn.files], errors = [];
+    fileIn.value = '';                                   // the same file can be chosen again
+    $('#atBtn').disabled = true;
+    for (const f of picked) {
+      const file = { id: crypto.randomUUID(), name: cleanName(f.name), size: f.size };
+      try {
+        const problem = checkFile({ ...file, head: new Uint8Array(await f.slice(0, HEAD_BYTES).arrayBuffer()) });
+        if (problem) throw new Error(problem);
+        addAttachment(S.c, file, now());                 // the limits, before anything is stored
+        await files.put(file.id, await f.arrayBuffer());
+        if (S.c?.id !== id) throw new Error(`${file.name} was not attached, because another campaign was opened.`);
+        await commit(addAttachment(S.c, file, now()));
+      } catch (err) { errors.push(err.message); files.remove([file.id]).catch(() => {}); }
+    }
+    if (S.c?.id !== id) return;
+    renderAttachments();
+    $('#atErr').textContent = errors.join(' ');
+  });
+  $('#atList').addEventListener('click', async e => {
+    const id = e.target.closest('[data-at-rm]')?.dataset.atRm;
+    if (!id || !S.c || isLocked(S.c)) return;
+    $('#atErr').textContent = '';
+    if (await tryCommit(removeAttachment(S.c, id, now()))) files.remove([id]).catch(() => {});
+  });
+
   /* ================= templates ================= */
   function renderTemplates() {
     $('#tpls').innerHTML = TEMPLATES.map(t => `<button class="tpl${S.c.templateId === t.id ? ' on' : ''}" type="button" data-tpl="${esc(t.id)}" ${isLocked(S.c) ? 'disabled' : ''}>
@@ -244,7 +346,9 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
     const t = templateById(b.dataset.tpl);
     const hasContent = S.c.subject.trim() || htmlToText(S.c.bodyHtml);
     if (hasContent && !(await ask('Replace the subject and body?', `The "${t.name}" template will replace your current subject and body. The campaign name and recipients stay.`, 'Use template'))) return;
+    const sig = hasSignature(S.c) ? signatures.get(S.c.signature.id) : null;
     S.c = applyTemplate(S.c, t, now());
+    if (sig) S.c = setSignature(S.c, sig, now());        // the chosen signature stays
     subject.value = S.c.subject;
     body.innerHTML = S.c.bodyHtml;
     scheduleSave();
@@ -254,9 +358,9 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
 
   /* ================= recipients ================= */
   function filterText(f) {
-    if (!f) return 'Selected on Audience.';
+    if (!f) return 'Selected on the Candidates page.';
     const parts = [f.courses?.length && `Course: ${f.courses.join(', ')}`, f.years?.length && `Passing Out Year: ${f.years.join(', ')}`, f.q?.trim() && `Search: "${f.q.trim()}"`].filter(Boolean);
-    return parts.length ? `Filters on Audience when created: ${parts.join(' · ')}` : 'Selected on Audience without filters.';
+    return parts.length ? `Filters on the Candidates page when created: ${parts.join(' · ')}` : 'Selected on the Candidates page without filters.';
   }
   function renderRecipients() {
     const c = S.c, locked = isLocked(c);
@@ -276,7 +380,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
         <td class="actions"><button class="link" type="button" data-rc-pv="${i}">Preview</button>
           <button class="icon rm" type="button" data-rc-rm="${esc(r.candidateId)}" aria-label="Remove ${esc(r.name)}" title="Remove" ${locked ? 'disabled' : ''}>×</button></td></tr>`).join('')}</tbody>` : '';
     $('#rcEmpty').hidden = !!rows.length;
-    $('#rcEmpty').innerHTML = c.recipients.length ? '<p>No recipients match this search.</p>' : '<p>No recipients left. Restore removed ones, or select Candidates on Audience to start a new campaign.</p>';
+    $('#rcEmpty').innerHTML = c.recipients.length ? '<p>No recipients match this search.</p>' : '<p>No recipients left. Restore removed ones, or select others on the Candidates page to start a new campaign.</p>';
     $('#rcPager').innerHTML = pages > 1 ? `<button class="btn outline" type="button" data-rp="-1" ${S.recPage ? '' : 'disabled'}>‹ Previous</button><span>Page ${S.recPage + 1} of ${pages}</span><button class="btn outline" type="button" data-rp="1" ${S.recPage < pages - 1 ? '' : 'disabled'}>Next ›</button>` : '';
     $('#rcRemoved').innerHTML = c.removed.length ? `${plural(c.removed.length, 'recipient')} removed · <button class="link" type="button" id="rcRestore" ${locked ? 'disabled' : ''}>Restore all</button>` : '';
   }
@@ -422,7 +526,7 @@ export function mountBuilder({ store, campaigns, optouts, storage, navigate, dir
     direct.render(S.tab === 'direct');
   });
   function renderAll() {
-    renderHeader(); renderSubjectCount(); renderTemplates(); renderRecipients(); renderReview(); renderPreview(); setLock();
+    renderHeader(); renderSubjectCount(); renderSignature(); renderAttachments(); renderTemplates(); renderRecipients(); renderReview(); renderPreview(); setLock();
     mergo.render();
     direct.render(S.tab === 'direct');
   }

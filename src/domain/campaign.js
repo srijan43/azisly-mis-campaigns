@@ -7,6 +7,8 @@
 import { sanitizeHtml } from './sanitize.js';
 import { VARIABLES, analyseContent, normaliseTags, token, valueFor } from './personalise.js';
 import { resolveRecipients } from './audience.js';
+import { checkList, listText } from './attachments.js';
+import { signatureHtml, placeSignature } from './signatures.js';
 
 export const STATUS = { DRAFT: 'Draft', READY: 'Ready', EXPORTED: 'Exported' };
 /** Every campaign is one of these, chosen by the admin. Test campaigns can only make test sheets and are never in the metrics. */
@@ -50,11 +52,35 @@ export function updateCampaign(c, patch, now) {
   if ('bodyHtml' in patch) next.bodyHtml = normaliseTags(sanitizeHtml(patch.bodyHtml));
   if ('fallbacks' in patch) next.fallbacks = { ...c.fallbacks, ...patch.fallbacks };
   if ('templateId' in patch) next.templateId = patch.templateId;
+  if ('signature' in patch) next.signature = patch.signature;
   return next;
 }
 
 /** Copies a starter template into the campaign. The template object is not changed. */
 export const applyTemplate = (c, t, now) => updateCampaign(c, { subject: t.subject, bodyHtml: t.bodyHtml, templateId: t.id }, now);
+
+/**
+ * Writes a signature into the body, in place of the one chosen before; null takes it out. The campaign keeps a copy
+ * of what it wrote ({ id, html, replaced }), so later changes to the list don't change it.
+ */
+export function setSignature(c, sig, now) {
+  const html = sig ? signatureHtml(sig.text) : '', { body, replaced } = placeSignature(c.bodyHtml, html, c.signature);
+  return updateCampaign(c, { bodyHtml: body, signature: sig ? { id: sig.id, html, replaced } : null }, now);
+}
+/** The chosen signature is still in the body as it was written. False after editing it by hand. */
+export const hasSignature = c => !!c.signature && c.bodyHtml.includes(c.signature.html);
+
+/** Adds an attached file: { id, name, size }. Its bytes are kept by src/services/files.js. Throws with the reason. */
+export function addAttachment(c, file, now) {
+  editable(c);
+  const attachments = [...(c.attachments || []), { id: file.id, name: file.name, size: file.size }], problem = checkList(attachments);
+  if (problem) throw new Error(problem);
+  return { ...c, attachments, updatedAt: now };
+}
+export function removeAttachment(c, id, now) {
+  editable(c);
+  return { ...c, attachments: (c.attachments || []).filter(f => f.id !== id), updatedAt: now };
+}
 
 export function removeRecipient(c, candidateId, now) {
   editable(c);
@@ -97,8 +123,10 @@ export function validateCampaign(c) {
     !a.bodyText ? 'error' : String(c.bodyHtml).length > LIMITS.bodyHtml ? 'error' : 'ok',
     !a.bodyText ? 'Write the email body, or start from a template.' : String(c.bodyHtml).length > LIMITS.bodyHtml ? 'The body is too long.' : `${a.bodyText.split(/\s+/).length} words`);
 
+  if (c.attachments?.length) add('attachments', 'Attachments', checkList(c.attachments) ? 'error' : 'ok', checkList(c.attachments) || listText(c.attachments));
+
   const n = c.recipients.length;
-  add('recipients', 'Recipients', n ? 'ok' : 'error', n ? `${n} Candidate${n === 1 ? '' : 's'}` : 'There are no recipients. Select Candidates on Audience.');
+  add('recipients', 'Recipients', n ? 'ok' : 'error', n ? `${n} Candidate${n === 1 ? '' : 's'}` : 'There are no recipients. Select them on the Candidates page.');
 
   const emails = new Set(), phones = new Set();
   let dups = 0, badMail = 0;

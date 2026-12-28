@@ -6,6 +6,7 @@ import { sanitizeHtml } from '../src/domain/sanitize.js';
 import { normaliseTags } from '../src/domain/personalise.js';
 import { isMailId, isFormulaLike, normEmail } from '../src/domain/mergo.js';
 import { KIND, MSG, RUN, MAX_DEMO_RECIPIENTS, eligibility, isExampleAddress, statusCounts } from '../src/domain/direct.js';
+import { ATTACH, HEAD_BYTES, checkFile, checkList, cleanName } from '../src/domain/attachments.js';
 import { ConflictError } from './db/errors.js';
 import { SCENARIOS } from './senders/fake.js';
 
@@ -20,6 +21,19 @@ const str = (v, max, label) => {
   if (typeof v !== 'string' || v.length > max) throw new Refusal(400, `${label} is missing or too long.`);
   return v;
 };
+/** The attached files as sent by the page: [{ name, data: base64 }]. */
+function readFiles(list = []) {
+  if (!Array.isArray(list) || list.length > ATTACH.files) throw new Refusal(400, `Attach at most ${ATTACH.files} files.`);
+  const files = list.map(f => {
+    if (typeof f?.name !== 'string' || typeof f.data !== 'string') throw new Refusal(400, 'An attachment is not valid.');
+    const data = Buffer.from(f.data, 'base64');
+    if (data.toString('base64') !== f.data) throw new Refusal(400, 'An attachment did not arrive complete. Try again.');
+    return { name: cleanName(f.name), size: data.length, data };
+  });
+  const problem = files.map(f => checkFile({ ...f, head: f.data.subarray(0, HEAD_BYTES) })).find(Boolean) || checkList(files);
+  if (problem) throw new Refusal(422, problem);
+  return files;
+}
 const fallbackList = f => Object.entries(f).sort(([a], [b]) => (a < b ? -1 : 1));
 
 /** The people a demo may reach: from .env and from uploaded spreadsheets. */
@@ -50,10 +64,12 @@ export function createService({ repo, sender, mailbox = null, config, clock = ()
   }
   async function check(c) {
     const [demo, suppressed, alreadySent, { account }] = await Promise.all([demoList({ repo, config }), repo.suppressedEmails(sender.simulated), repo.alreadySent(c.contentHash, c.id, sender.simulated), senderState()]);
-    const e = eligibility(c.recipients, { suppressed, alreadySent, real: !sender.simulated, only: !sender.simulated && demo.length ? new Set(demo) : null });
-    // What an approval covers: the sending mailbox, this version, its exact content and the exact people who will get it.
-    const hash = sha([sender.name, account, c.id, c.version, c.type, c.contentHash, e.eligible.map(r => [r.email, r.name, r.course, r.passing_year, r.college])]);
-    return { ...e, hash };
+    const e = eligibility(c.recipients, { suppressed, real: !sender.simulated, only: !sender.simulated && demo.length ? new Set(demo) : null });
+    // They get the same content once more. Allowed, but the admin sees it and approves exactly these people.
+    const again = e.eligible.filter(r => alreadySent.has(r.email)).map(r => ({ email: r.email, name: r.name }));
+    // What an approval covers: the sending mailbox, this version, its exact content (with the files) and the exact people who will get it.
+    const hash = sha([sender.name, account, c.id, c.version, c.type, c.contentHash, e.eligible.map(r => [r.email, r.name, r.course, r.passing_year, r.college]), again.map(r => r.email)]);
+    return { ...e, again, hash };
   }
   const cleanOptOuts = list => {
     if (!Array.isArray(list) || list.length > 50_000) throw new Refusal(400, 'The opt-out list is missing.');
@@ -89,9 +105,10 @@ export function createService({ repo, sender, mailbox = null, config, clock = ()
           return Object.fromEntries(Object.entries(s).map(([k, v]) => [k, String(v ?? '').slice(0, 300)]));
         }),
       };
+      c.attachments = readFiles(input.attachments);
       const v = validateCampaign(c);
       if (!v.ready) throw new Refusal(422, v.items.filter(i => i.level === 'error').map(i => `${i.label}: ${i.detail}`).join(' '));
-      c.contentHash = sha([c.subject, c.bodyHtml, fallbackList(c.fallbacks)]);
+      c.contentHash = sha([c.subject, c.bodyHtml, fallbackList(c.fallbacks), ...(c.attachments.length ? [c.attachments.map(f => [f.name, createHash('sha256').update(f.data).digest('hex')])] : [])]);
       await conflict(() => repo.submitCampaign(c, optOuts, user.id, now()));
       return api.view(id);
     },
@@ -110,7 +127,7 @@ export function createService({ repo, sender, mailbox = null, config, clock = ()
       }
       return {
         id: c.id, name: c.name, type: c.type, subject: c.subject, recipients: c.recipients.length, submittedAt: c.submittedAt,
-        eligible: e.eligible.length, excluded: e.excluded,
+        eligible: e.eligible.length, excluded: e.excluded, again: e.again, attachments: await repo.listAttachments(id),
         approvalHash: e.hash,
         approval: c.approval ? { at: c.approval.at, count: c.approval.count, valid: c.approval.hash === e.hash } : null,
         capLeft: Math.max(0, config.dailyCap - await repo.attemptsSince(new Date(clock().getTime() - 86_400_000).toISOString(), sender.simulated)),
@@ -154,7 +171,7 @@ export function createService({ repo, sender, mailbox = null, config, clock = ()
       if (!c.approval) throw new Refusal(409, 'Approve this campaign first.');
       const e = await check(c);
       if (c.approval.hash !== e.hash) throw new Refusal(409, 'The recipients changed after the approval. Check them and approve again.');
-      await conflict(() => repo.startRun({ ...base, approvalHash: e.hash, excluded: e.excluded }, e.eligible.map(r => ({ email: r.email, recipient: r })), user.id, now()));
+      await conflict(() => repo.startRun({ ...base, approvalHash: e.hash, excluded: e.excluded, again: e.again.map(r => r.email) }, e.eligible.map(r => ({ email: r.email, recipient: r })), user.id, now()));
       return api.view(id);
     },
 

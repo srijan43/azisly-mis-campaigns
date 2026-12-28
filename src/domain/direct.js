@@ -39,11 +39,10 @@ export const isExampleAddress = e => /@(?:[^@]+\.)?(?:example\.(?:com|net|org)|e
 
 /**
  * Splits campaign recipients into the ones who may get the email and the ones left out, with the reason.
- * suppressed: Map email -> reason. alreadySent: Set of emails that got this same content in another
- * campaign. real: a real sender is used, so example addresses are left out. only: Set of the only emails that
- * may be used (the demo list), or null for no such limit.
+ * suppressed: Map email -> reason. real: a real sender is used, so example addresses are left out. only: Set of
+ * the only emails that may be used (the demo list), or null for no such limit.
  */
-export function eligibility(recipients, { suppressed, alreadySent = new Set(), real = false, only = null }) {
+export function eligibility(recipients, { suppressed, real = false, only = null }) {
   const eligible = [], excluded = [], emails = new Set(), phones = new Set();
   for (const r of recipients) {
     const email = normEmail(r.email), phone = String(r.phone ?? '').trim();
@@ -52,8 +51,7 @@ export function eligibility(recipients, { suppressed, alreadySent = new Set(), r
         : only && !only.has(email) ? 'Not on the demo list'
           : real && isExampleAddress(email) ? 'Example address, cannot receive email'
             : emails.has(email) ? 'Duplicate Mail ID'
-              : phone && phones.has(phone) ? 'Duplicate phone'
-                : alreadySent.has(email) ? 'Already got this email in another campaign' : '';
+              : phone && phones.has(phone) ? 'Duplicate phone' : '';
     if (reason) { excluded.push({ email, name: r.name, reason }); continue; }
     emails.add(email); if (phone) phones.add(phone);
     eligible.push({ ...r, email });

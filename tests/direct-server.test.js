@@ -97,14 +97,26 @@ test('duplicates: a second click, a second request and a second worker send noth
   assert.equal(new Set(sender.sent).size, 10);
 });
 
-test('duplicates: the same content in another campaign skips people who already got it', async () => {
+test('the same content in another campaign: allowed after the admin saw who gets it again', async () => {
   const sender = stub(), t = await setup({ sender });
   await t.approved(readyCampaign('a', ALL.slice(0, 5))); await t.start('a'); await t.settle('a');
   const c = readyCampaign('b', ALL.slice(3, 8));
   const v = await t.service.submit(t.user, 'b', payload(c));
-  assert.equal(v.eligible, 3);
-  assert.equal(v.excluded.filter(e => /another campaign/.test(e.reason)).length, 2);
-  // Both approved before either was sent: the check before each email still stops the second one.
+  assert.equal(v.eligible, 5);
+  assert.deepEqual(v.again.map(r => r.email), [ALL[3].email, ALL[4].email]);
+  await t.service.approve(t.user, 'b', { approvalHash: v.approvalHash, count: 5, confirmed: true });
+  await t.start('b');
+  assert.equal((await t.settle('b')).counts.Accepted, 5);
+  assert.equal(sender.sent.filter(e => e === ALL[3].email).length, 2);
+  // An opt-out still wins over sending again.
+  await t.service.addOptOuts(t.user, [{ email: ALL[3].email }]);
+  assert.equal((await t.service.submit(t.user, 'f', payload(readyCampaign('f', ALL.slice(3, 5))))).eligible, 1);
+  // Somebody got it after the approval: approve again.
+  const g = await t.approved(readyCampaign('g', ALL.slice(10, 12)));
+  await t.approved(readyCampaign('h', ALL.slice(10, 11))); await t.start('h'); await t.settle('h');
+  assert.equal(g.approval.valid, true);
+  await assert.rejects(t.start('g'), refused(409));
+  // Both approved before either was sent, so nobody was told: the check before each email still stops the second one.
   await t.approved(readyCampaign('d', ALL.slice(20, 22))); await t.approved(readyCampaign('e', ALL.slice(20, 22)));
   await t.start('d'); await t.start('e');
   await t.settle('e');

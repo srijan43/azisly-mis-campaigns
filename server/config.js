@@ -48,7 +48,7 @@ export function readConfig(env = process.env) {
       clientId: text('GOOGLE_CLIENT_ID'), clientSecret: text('GOOGLE_CLIENT_SECRET'), domain,
       tokenKey: key ? Buffer.from(key, 'base64url') : null, redirectUri: `http://localhost:${port}/api/google/callback`,
     },
-    sendTimeoutMs: 60_000,                               // longer than two calls to Google (token, then send)
+    sendTimeoutMs: 120_000,                              // longer than two calls to Google (token, then send with files)
     leaseMs: 180_000,                                    // longer than sendTimeoutMs, so a live send is never called lost
     retryMs: 2_000,
     maxAttempts: 3,

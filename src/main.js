@@ -1,17 +1,19 @@
 /* App shell: hash routing between pages and wiring of services into views.
-   Routes: #audience, #builder (campaign list), #builder/<campaign id>, #history, #history/<campaign id>.
+   Routes: #candidates (#audience still works), #builder (campaign list), #builder/<campaign id>, #history, #history/<campaign id>.
    Business rules live in src/domain (pure, tested); data access lives in src/services. */
 import { $, $$, toast } from './views/ui.js';
 import { createLocalCandidateStore } from './services/candidates/local.js';
 import { createLocalCampaignStore } from './services/campaigns/local.js';
 import { createLocalOptOutStore } from './services/optouts/local.js';
 import { createDemoList } from './services/demolist.js';
+import { createFileStore } from './services/files.js';
+import { createSignatureStore } from './services/signatures.js';
 import { directApi } from './services/direct.js';
 import { mountAudience } from './views/audience.js';
 import { mountBuilder } from './views/builder.js';
 import { mountHistory } from './views/history.js';
 
-const PAGES = { audience: 'Audience', builder: 'Campaign builder', history: 'Campaign management' };
+const PAGES = { audience: 'Candidates', builder: 'Campaign builder', history: 'Campaign management' };
 
 let storage;
 try { storage = window.localStorage; storage.getItem('test'); }
@@ -23,6 +25,8 @@ const store = createLocalCandidateStore(storage);
 const campaigns = createLocalCampaignStore(storage);
 const optouts = createLocalOptOutStore(storage);
 const demoList = createDemoList(storage);
+const files = createFileStore();
+const signatures = createSignatureStore(storage);
 
 function navigate(hash, replace = false) {
   if (replace) location.replace(`#${hash}`);
@@ -30,7 +34,7 @@ function navigate(hash, replace = false) {
 }
 
 const audience = mountAudience({ store, storage, demoList, onCreateCampaign: () => navigate('builder') });
-const builder = mountBuilder({ store, campaigns, optouts, storage, navigate, directApi, demoList });
+const builder = mountBuilder({ store, campaigns, optouts, storage, navigate, directApi, demoList, files, signatures });
 
 /** Fills an empty workspace with the founder demonstration (docs/DEMO.md). */
 async function loadDemo() {
@@ -44,7 +48,7 @@ const history = mountHistory({ campaigns, navigate, loadDemo });
 let current = null;
 function route() {
   const [name, param, tab] = location.hash.slice(1).split('/');
-  const page = Object.hasOwn(PAGES, name) ? name : 'audience';
+  const page = name !== 'candidates' && Object.hasOwn(PAGES, name) ? name : 'audience';
   if (current === 'builder' && page !== 'builder') builder.flush();
   current = page;
   $$('.page').forEach(s => { s.hidden = s.dataset.view !== page; });

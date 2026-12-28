@@ -12,11 +12,11 @@ export function createWorker({ repo, sender, config, clock = () => new Date(), l
   let timer = null, busy = null;
 
   /** Opt-outs and duplicates can change after the approval, so they are checked again for every email. */
-  async function problem(m) {
+  async function problem(m, run) {
     const gate = sendingProblem({ message: m, sender, config, demo: await demoList({ repo, config }) });
     if (gate) return gate;
     if ((await repo.suppressedEmails(m.simulated)).has(m.email)) return 'Opted out';
-    if (m.kind === KIND.TEST) return '';
+    if (m.kind === KIND.TEST || run.again.includes(m.email)) return '';   // again: approved as a second time
     return (await repo.alreadySent(m.contentHash, m.campaignId, m.simulated)).has(m.email) ? 'Already got this email in another campaign' : '';
   }
 
@@ -29,10 +29,10 @@ export function createWorker({ repo, sender, config, clock = () => new Date(), l
     const done = (to, extra) => repo.moveMessage(m.id, to, { source: 'worker', at: iso(), claim: m.claim, ...extra });
     let email, run;
     try {                                                // nothing has left yet: any error here is a sure failure
-      const why = await problem(m);
-      if (why) return await done(MSG.FAILED, { detail: `Not sent: ${why}` });
       run = await repo.getRun(m.runId);
-      email = buildEmail({ content: run, recipient: m.recipient, to: m.email, fromName: config.fromName, mailbox: run.account || 'simulation@example.com', key: m.id });
+      const why = await problem(m, run);
+      if (why) return await done(MSG.FAILED, { detail: `Not sent: ${why}` });
+      email = buildEmail({ content: run, recipient: m.recipient, to: m.email, fromName: config.fromName, mailbox: run.account || 'simulation@example.com', key: m.id, attachments: await repo.listAttachments(m.campaignId, { data: true }) });
     } catch (e) {
       log.error('Direct Email: could not prepare a message', e.message);
       return done(MSG.FAILED, { detail: 'Not sent: the email could not be prepared' });

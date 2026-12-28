@@ -9,6 +9,7 @@ export const GOOGLE = {
   token: 'https://oauth2.googleapis.com/token',
   revoke: 'https://oauth2.googleapis.com/revoke',
   gmail: 'https://gmail.googleapis.com/gmail/v1/users/me',
+  upload: 'https://gmail.googleapis.com/upload/gmail/v1/users/me',
 };
 /** Send, and read the mailbox to find bounces, replies and unsubscribes. */
 export const SCOPES = ['https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/gmail.readonly'];
@@ -19,7 +20,7 @@ export class GoogleError extends Error {
 }
 export class NotConnected extends Error {}
 
-const PENDING_MS = 10 * 60_000, TIMEOUT_MS = 25_000;
+const PENDING_MS = 10 * 60_000, TIMEOUT_MS = 25_000, UPLOAD_MS = 90_000;
 const NEVER_LEFT = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH']);
 const b64 = b => b.toString('base64url');
 const sha = v => createHash('sha256').update(v).digest();
@@ -65,12 +66,16 @@ export function createMailbox({ repo, config, clock, google = GOOGLE }) {
   }
   const accessToken = async () => (access && access.until > now() ? access : (refreshing ??= refresh().finally(() => { refreshing = null; })));
 
-  /** Calls the Gmail API. path: '/messages/send'. Throws GoogleError or NotConnected. */
-  async function call(path, { method = 'GET', query = {}, body, token } = {}) {
-    const url = new URL(google.gmail + path);
+  /** Calls the Gmail API. path: '/messages/send'. upload: a whole message as bytes, instead of body. Throws GoogleError or NotConnected. */
+  async function call(path, { method = 'GET', query = {}, body, upload, token } = {}) {
+    const url = new URL((upload ? google.upload : google.gmail) + path);
+    if (upload) url.searchParams.set('uploadType', 'media');
     for (const [k, v] of Object.entries(query)) for (const x of [v].flat()) url.searchParams.append(k, x);
     const bearer = token || (await accessToken()).token;
-    const { res, data } = await http(url, { method, headers: { Authorization: `Bearer ${bearer}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const { res, data } = await http(url, {
+      method, headers: { Authorization: `Bearer ${bearer}`, ...(upload ? { 'Content-Type': 'message/rfc822' } : body ? { 'Content-Type': 'application/json' } : {}) },
+      ...(upload ? { body: upload, signal: AbortSignal.timeout(UPLOAD_MS) } : body ? { body: JSON.stringify(body) } : {}),
+    });
     if (res.ok) return data;
     if (res.status === 401) access = null;
     const message = String(data.error?.message || `Google answered ${res.status}`).slice(0, 250);

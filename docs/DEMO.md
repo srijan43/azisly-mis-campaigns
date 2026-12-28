@@ -16,8 +16,8 @@ To run it again, close the Incognito window and start from step 2.
 | Time | Do | Say |
 |---|---|---|
 | **0:00 Overview** | Stay on **Campaign management**. Cards show 3 total, 1 Draft, 1 Exported, 0 SENT. | "This plans bulk email for our Candidates. These campaigns were never sent, so it says 0. It only shows numbers we can prove." |
-| **0:30 Upload and clean** | **Audience** → drop in `Demo_candidates_upload.xlsx`. Result: 14 read, 6 imported, 6 need fixing, 2 duplicates. | "Same Excel format and same cleaning rules as the MIS. Bad rows and duplicates never get in, and each has a reason." |
-| **1:15 Pick the audience** | Course **BTech**; Passing Out Year **2025** and **2026**. 5 match. **Select all 5 matching** → **Create Campaign**. | "Filters combine, and the selection covers every page." |
+| **0:30 Upload and clean** | **Candidates** → drop in `Demo_candidates_upload.xlsx`. Result: 14 read, 6 imported, 6 need fixing, 2 duplicates. | "Same Excel format and same cleaning rules as the MIS. Bad rows and duplicates never get in, and each has a reason." |
+| **1:15 Pick the Candidates** | Course **BTech**; Passing Out Year **2025** and **2026**. 5 match. **Select all 5 matching** → **Create Campaign**. | "Filters combine, and the selection covers every page." |
 | **1:45 Write and preview** | Name it "BTech demo campaign". Choose **Programme introduction**. Step through the preview with **›**. | "Each person sees their own name, course, year and college. If the college is missing, it uses a safe phrase." |
 | **2:30 Check and lock** | **Review** → **Mark as Ready** → confirm. | "It can't go out with a broken variable or a duplicate. Ready locks it." |
 | **2:50 Export safely** | **Mergo** tab: 4 will be exported, 1 left out (Parth Bose, opted out). Tick the box → **Download spreadsheet**. Point to steps 3 to 5. | "Someone who opted out is removed automatically, in every campaign. We then send through Mergo from our own Gmail. The app itself never sends." |

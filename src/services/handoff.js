@@ -1,4 +1,4 @@
-/* Hands the selected Candidates from Audience to the Campaign Builder.
+/* Hands the selected Candidates from the Candidates page to the Campaign Builder.
    Stores only Candidate ids (plus the filters, for display); the builder reads the
    Candidates themselves from the candidate store, so nothing is copied twice. */
 export const HANDOFF_KEY = 'azislyCampaigns.pendingAudience.v1';

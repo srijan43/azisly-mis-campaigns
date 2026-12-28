@@ -68,11 +68,11 @@ test('eligibility gives one reason for everybody left out', () => {
   p[2].email = p[0].email.toUpperCase();
   p[3].phone = p[0].phone;
   p[7].email = 'someone@example.com';
-  const rules = { suppressed: new Map([[p[4].email, 'Opt-out list'], [p[6].email, 'Bounced']]), alreadySent: new Set([p[5].email]) };
+  const rules = { suppressed: new Map([[p[4].email, 'Opt-out list'], [p[6].email, 'Bounced']]) };
   const { eligible, excluded } = eligibility(p, { ...rules, real: true });
-  assert.deepEqual(eligible.map(r => r.email), [p[0].email]);
-  assert.deepEqual(excluded.map(e => e.reason), ['Invalid Mail ID', 'Duplicate Mail ID', 'Duplicate phone', 'Opted out', 'Already got this email in another campaign', 'Address bounced before', 'Example address, cannot receive email']);
-  assert.equal(eligibility(p, rules).eligible.length, 2);  // the fake sender may use example addresses
+  assert.deepEqual(eligible.map(r => r.email), [p[0].email, p[5].email]);
+  assert.deepEqual(excluded.map(e => e.reason), ['Invalid Mail ID', 'Duplicate Mail ID', 'Duplicate phone', 'Opted out', 'Address bounced before', 'Example address, cannot receive email']);
+  assert.equal(eligibility(p, rules).eligible.length, 3);  // the fake sender may use example addresses
   for (const e of ['a@example.com', 'a@x.example.org', 'a@b.test', 'a@b.invalid']) assert.ok(isExampleAddress(e), e);
   for (const e of ['a@example.co', 'a@myexample.com', 'a@azisly.ai', 'a@example.com.in']) assert.ok(!isExampleAddress(e), e);
 });

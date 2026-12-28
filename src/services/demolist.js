@@ -1,4 +1,4 @@
-/* Mail IDs from uploaded spreadsheets, waiting to be added to the server's demo list. The Audience page works
+/* Mail IDs from uploaded spreadsheets, waiting to be added to the server's demo list. The Candidates page works
    without the server, so they wait here until an admin opens the Direct Email tab. */
 import { readList, writeList } from './storage.js';
 import { MAX_DEMO_RECIPIENTS, isExampleAddress } from '../domain/direct.js';

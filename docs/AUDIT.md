@@ -12,7 +12,7 @@ No email was sent during this audit.
 | 4 | A second browser tab with an old copy could overwrite an Exported campaign. | The export record and lock would be lost. | Tabs follow each other's changes at once. |
 | 5 | Unreadable campaign or Candidate data was overwritten by the next save. | Permanent loss. | It is moved to a separate `.unreadable` key first. |
 | 6 | Test spreadsheets ignored the opt-out list. | An opted-out address could get a test. | The address is refused. |
-| 7 | Some full-storage errors were silent (creating a campaign, adding opt-outs). | The click seemed to do nothing. | Clear messages, and a storage meter on Audience that warns at 80%. |
+| 7 | Some full-storage errors were silent (creating a campaign, adding opt-outs). | The click seemed to do nothing. | Clear messages, and a storage meter on the Candidates page that warns at 80%. |
 | 8 | No limit on upload size. | A wrong or hostile file could freeze the page. | 10 MB limit. |
 | 9 | Test campaigns were recognised by guessing. | A real campaign could be left out of the numbers. | Explicit Production and Test types. |
 | 10 | Layout: columns hidden on tablet and in the Recipients tab, clipped campaign names, missing headings and spacing, faint secondary buttons. | Harder to use. | Fixed at 1366, 1024, 820 and 390 px. |

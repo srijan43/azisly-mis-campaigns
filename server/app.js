@@ -29,7 +29,7 @@ export function createApp({ service, auth, mailbox = null, distDir = null, log =
     if (!req.is('application/json')) return res.status(415).json({ error: 'Send JSON.' });
     next();
   });
-  const small = express.json({ limit: '20kb' }), large = express.json({ limit: '5mb' });
+  const small = express.json({ limit: '20kb' }), large = express.json({ limit: '5mb' }), files = express.json({ limit: '20mb' });   // files: 10 MB of attachments as base64, and the recipients
 
   api.get('/session', async (req, res) => {
     const u = await auth.user(req);
@@ -60,7 +60,7 @@ export function createApp({ service, auth, mailbox = null, distDir = null, log =
     if (!req.user.isAdmin) return res.status(403).json({ error: 'Only admins can use Direct Email.' });
     next();
   });
-  api.put('/campaigns/:id', large, async (req, res) => res.json(await service.submit(req.user, req.params.id, req.body)));
+  api.put('/campaigns/:id', files, async (req, res) => res.json(await service.submit(req.user, req.params.id, req.body)));
   api.post('/optouts', large, async (req, res) => { await service.addOptOuts(req.user, req.body?.optOuts); res.json({ ok: true }); });
   api.use(small);
   api.get('/campaigns/:id', async (req, res) => res.json(await service.view(req.params.id)));

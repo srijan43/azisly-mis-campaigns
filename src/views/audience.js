@@ -1,4 +1,4 @@
-/* Audience page: import Candidates from Excel, filter, search, page and select recipients,
+/* Candidates page: import Candidates from Excel, filter, search, page and select recipients,
    then hand the selection to the Campaign Builder. DOM only: rules live in src/domain. */
 import { $, $$, esc, fmtN, plural, toast, fileProblem } from './ui.js';
 import {

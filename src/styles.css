@@ -211,6 +211,15 @@ dialog .row { margin-top: 18px; }
 .varbtn:hover:not(:disabled) { background: #DCE8F4; border-style: solid; }
 .varbtn:disabled { opacity: .5; cursor: not-allowed; }
 .fallback { margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--line); display: grid; grid-template-columns: auto minmax(0, 260px); align-items: center; gap: 6px 14px; }
+.attach { margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--line); }
+.attach .lbl, .attach p { margin: 0; }
+.attach ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.attach li { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 13.5px; }
+.attach li .mail { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sig .sel { min-width: 180px; max-width: 100%; }
+#sigDlg { width: min(440px, calc(100vw - 32px)); }
+#sigDlg .lbl { margin-top: 14px; }
+#sigDlg .sel { width: 100%; }
 .fallback .lbl { margin: 0; font-weight: 500; color: var(--ink-2); }
 .chip.year { background: #F3EEF9; border-color: #DCD0EC; color: #4B2E83; }
 .tbl tr.cur { box-shadow: inset 3px 0 0 var(--accent); }

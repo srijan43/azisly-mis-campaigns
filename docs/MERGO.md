@@ -44,7 +44,7 @@ Details are in [LIVE-TEST.md](LIVE-TEST.md).
 ```
 Azisly MIS Campaigns                     Google Workspace (manual, by the admin)
 ─────────────────────                    ───────────────────────────────────────
-Audience → Campaign → Review
+Candidates → Campaign → Review
         │
         ▼
 Export "<campaign>.xlsx"  ─────────────▶ 1. Open the file in Google Sheets

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 
 export async function startGoogle({ email = 'campaigns@azisly.internal' } = {}) {
   const g = { email, scope: null, sent: [], inbox: [], calls: [], tokens: 0, revoked: [], refreshError: '', dropRefresh: false, onSend: null, codes: new Map() };
-  const read = req => new Promise(r => { let s = ''; req.on('data', d => { s += d; }); req.on('end', () => r(s)); });
+  const read = req => new Promise(r => { const parts = []; req.on('data', d => parts.push(d)); req.on('end', () => r(Buffer.concat(parts).toString('utf8'))); });
   const headersOf = raw => raw.split('\r\n\r\n')[0].replace(/\r\n[ \t]/g, ' ').split('\r\n').map(l => ({ name: l.slice(0, l.indexOf(':')), value: l.slice(l.indexOf(':') + 1).trim() }));
   const server = createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x'), body = await read(req);
@@ -30,11 +30,12 @@ export async function startGoogle({ email = 'campaigns@azisly.internal' } = {}) 
     }
     if (u.pathname === '/revoke') { g.revoked.push(new URLSearchParams(body).get('token')); return json({}); }
     if (req.headers.authorization !== `Bearer at${g.tokens}`) return err(401, 'authError');
-    const path = u.pathname.replace('/gmail', '');
+    const upload = u.pathname.startsWith('/upload/'), path = u.pathname.replace(/^\/(gmail|upload)/, '');
+    if (upload && (u.searchParams.get('uploadType') !== 'media' || req.headers['content-type'] !== 'message/rfc822')) return err(400, 'badRequest');
     if (path === '/profile') return json({ emailAddress: g.email });
     if (path === '/messages/send') {
-      const raw = Buffer.from(JSON.parse(body).raw, 'base64url').toString('utf8'), n = g.sent.length + 1;
-      const m = { id: `gm${n}`, threadId: `th${n}`, raw, headers: headersOf(raw) };
+      const raw = upload ? body : Buffer.from(JSON.parse(body).raw, 'base64url').toString('utf8'), n = g.sent.length + 1;
+      const m = { id: `gm${n}`, threadId: `th${n}`, raw, upload, headers: headersOf(raw) };
       m.to = m.headers.find(h => h.name === 'To').value;
       const act = g.onSend?.(m, n) ?? {};
       if (act.error) return err(...act.error);
@@ -53,7 +54,7 @@ export async function startGoogle({ email = 'campaigns@azisly.internal' } = {}) 
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = `http://localhost:${server.address().port}`;
-  g.urls = { auth: `${base}/auth`, token: `${base}/token`, revoke: `${base}/revoke`, gmail: `${base}/gmail` };
+  g.urls = { auth: `${base}/auth`, token: `${base}/token`, revoke: `${base}/revoke`, gmail: `${base}/gmail`, upload: `${base}/upload` };
   /** Puts a mail in the inbox. threadOf: the sent message it answers. */
   g.receive = ({ from, subject = 'Re: hello', snippet = '', threadOf = null, headers = {}, parts }) => g.inbox.push({
     id: `in${g.inbox.length + 1}`, threadId: threadOf?.threadId || `new${g.inbox.length}`, snippet, parts,

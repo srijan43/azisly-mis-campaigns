@@ -78,9 +78,9 @@ export function createGmailSender({ mailbox, repo, clock }) {
       return { connected: s.connected, canSend: s.connected && !waiting, account: s.connected ? s.email : '', pausedUntil: waiting ? new Date(paused.until).toISOString() : null, reason: waiting ? paused.why : '' };
     },
     async send(email) {
-      const raw = Buffer.from(toMime(email)).toString('base64url');
-      try {
-        const r = await mailbox.call('/messages/send', { method: 'POST', body: { raw } });
+      const mime = Buffer.from(toMime(email));
+      try {                                              // files make a message too large for the plain call
+        const r = await mailbox.call('/messages/send', email.attachments?.length ? { method: 'POST', upload: mime } : { method: 'POST', body: { raw: mime.toString('base64url') } });
         if (!r.id) throw new SendError('unknown', 'Gmail gave no message id');
         return { providerId: r.id, threadId: r.threadId || null };
       } catch (e) { throw e instanceof SendError ? e : sendError(e); }

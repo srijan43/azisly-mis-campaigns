@@ -5,12 +5,14 @@ import { $, esc, fmtN, plural, toast, ask, fmtTime } from './ui.js';
 import { paginate } from '../domain/audience.js';
 import { STATUS, displayName, isDirect, isTestCampaign, liveExports, lockToDirect, releaseDirect } from '../domain/campaign.js';
 import { KIND, MSG, RUN } from '../domain/direct.js';
+import { listText } from '../domain/attachments.js';
+import { toBase64 } from '../services/files.js';
 
 const PAGE = 10;
 const CLS = { Accepted: 'g', Replied: 'g', Failed: 'r', Bounced: 'r', Unknown: 'a', Unsubscribed: 'a' };
 const simTag = on => (on ? ' <span class="tag a">Simulated</span>' : '');
 
-export function mountDirect({ api, demoList, getCampaign, flush, commit, optouts, onOptOuts }) {
+export function mountDirect({ api, demoList, files, getCampaign, flush, commit, optouts, onOptOuts }) {
   const S = { active: false, session: null, view: null, busy: false, timer: null, msgPage: 0, filter: '', shown: '', synced: '', demoTried: '', demoError: '' };
   const now = () => new Date().toISOString();
   const show = (sel, on) => { $(sel).hidden = !on; };
@@ -18,6 +20,16 @@ export function mountDirect({ api, demoList, getCampaign, flush, commit, optouts
 
   /** The browser's opt-out list as the server wants it. Throws when it can't be read, so nothing goes on without it. */
   const optOutList = async () => [...await optouts.emails()].map(email => ({ email, reason: 'Opt-out list' }));
+  /** The attached files with their bytes. Throws when one is missing, so an email never goes out without it. */
+  async function readAttachments(c) {
+    const out = [];
+    for (const f of c.attachments || []) {
+      const bytes = await files.get(f.id).catch(() => null);
+      if (!bytes) throw new Error(`${f.name} can't be read in this browser. Move the campaign back to Draft and attach the file again.`);
+      out.push({ name: f.name, data: await toBase64(bytes) });
+    }
+    return out;
+  }
   /** Both ways: opt-outs added here go to the server, and unsubscribes found by the server come here, so Mergo skips them too. */
   async function syncOptOuts() {
     const have = await optouts.emails(), fresh = (await api.optOuts()).filter(o => !o.simulated && !have.has(o.email));
@@ -122,7 +134,7 @@ export function mountDirect({ api, demoList, getCampaign, flush, commit, optouts
       : set.pausedUntil ? `<b>Sending is paused until ${esc(fmtTime(set.pausedUntil))}.</b> ${esc(set.pauseReason)} It continues by itself.`
         : set.demoRecipients.length ? `<b>Demo sending.</b> A campaign emails only the selected Candidates who are on the demo list (${plural(set.demoRecipients.length, 'address', 'addresses')}). Everyone else is left out.
           <details class="excl"${demoOpen ? ' open' : ''}><summary>Show the demo list</summary><ul class="plain">${set.demoRecipients.map(e => `<li>${esc(e)}</li>`).join('')}</ul></details>${set.demoUploaded ? '<button class="link" type="button" data-de-demo-clear>Clear the uploaded addresses</button>' : ''}`
-          : '<b>Production sending is off.</b> Real emails go only to the authorised test recipients. For a demo, upload an .xlsx file on the Audience page: its Mail IDs form the demo list.';
+          : '<b>Production sending is off.</b> Real emails go only to the authorised test recipients. For a demo, upload an .xlsx file on the Candidates page: its Mail IDs form the demo list.';
     if (S.demoError) $('#deMode').insertAdjacentHTML('beforeend', `<p class="small"><b>${esc(S.demoError)}</b></p>`);
     show('#deMailbox', !!b);
     if (!b) return;
@@ -145,14 +157,19 @@ export function mountDirect({ api, demoList, getCampaign, flush, commit, optouts
     $('#deLeftOut').innerHTML = v.excluded.length ? `<details class="excl"${open ? ' open' : ''}><summary>${plural(v.excluded.length, 'recipient')} left out: ${esc([...reasons].map(([k, n]) => `${k} ${n}`).join(' · '))}</summary>
       <div class="scroll"><table class="tbl small-tbl"><thead><tr><th>Name</th><th>Mail ID</th><th>Reason</th></tr></thead><tbody>${
         v.excluded.slice(0, 500).map(e => `<tr><td data-l="Name">${esc(e.name)}</td><td data-l="Mail ID">${esc(e.email)}</td><td data-l="Reason">${esc(e.reason)}</td></tr>`).join('')}</tbody></table></div></details>` : '';
-    const ran = !!campaignRun(v, set) && !!v.approval, ok = ran || v.approval?.valid;   // after the run, later opt-outs no longer matter here
+    show('#deFiles', v.attachments.length > 0);
+    $('#deFiles').innerHTML = v.attachments.length ? `<b>Attached to every email:</b> ${esc(listText(v.attachments))}` : '';
+    const started = !!campaignRun(v, set);
+    show('#deAgain', v.again.length > 0 && !started);
+    $('#deAgain').innerHTML = v.again.length ? `<b>${plural(v.again.length, 'Candidate')} already got this same email in another campaign</b> and will get it again: ${esc(v.again.slice(0, 10).map(r => r.name).join(', '))}${v.again.length > 10 ? ` and ${v.again.length - 10} more` : ''}.` : '';
+    const ran = started && !!v.approval, ok = ran || v.approval?.valid;   // after the run, later opt-outs no longer matter here
     if ($('#deConfirm').dataset.hash !== v.approvalHash) { $('#deConfirm').checked = false; $('#deConfirm').dataset.hash = v.approvalHash; }   // other people than the ones confirmed
     $('#deConfirmText').textContent = `I confirm that Azisly may email these ${plural(ran ? v.approval.count : v.eligible, 'Candidate')}, and I approve this email.`;
     $('#deConfirm').disabled = ok || !v.eligible;
     if (ok) $('#deConfirm').checked = true;
     $('#deApprove').disabled = ok || !v.eligible || !$('#deConfirm').checked;
     $('#deApproval').innerHTML = ok ? `<span class="tag g">Approved</span> ${esc(fmtTime(v.approval.at))} for ${plural(v.approval.count, 'recipient')}${ran ? '. The numbers above show who could get it now.' : ''}`
-      : v.approval ? '<span class="tag a">Approval no longer valid</span> The recipients changed. Check them and approve again.' : '<span class="muted">Not approved yet.</span>';
+      : v.approval ? '<span class="tag a">Approval no longer valid</span> The recipients, or who already got this email, changed. Check and approve again.' : '<span class="muted">Not approved yet.</span>';
   }
 
   function drawTest(v, set) {
@@ -181,7 +198,7 @@ export function mountDirect({ api, demoList, getCampaign, flush, commit, optouts
     $('#deSend').textContent = set.simulated ? 'Start simulation' : 'Send campaign';
     const blocked = set.simulated ? '' : !set.mailbox.connected ? 'Connect the Gmail mailbox first.' : !set.productionSending && !set.demoRecipients.length ? 'Production sending is off on the server.' : !set.mailbox.verifiedAt ? 'Send a real test and confirm that it arrived first.' : '';
     $('#deSend').disabled = ran || !!blocked || !v.approval?.valid;
-    $('#deSendNote').textContent = ran ? 'Already started. A campaign runs once, so nobody gets the email twice.'
+    $('#deSendNote').textContent = ran ? 'Already started. A campaign runs once. To send this email again, create a new campaign on the Candidates page.'
       : blocked || (!v.approval?.valid ? 'Approve the recipients first.' : `Daily limit: ${fmtN(v.capLeft)} of ${fmtN(set.dailyCap)} left.${v.capLeft < v.eligible ? ' The rest waits for the next day.' : ''}`);
   }
 
@@ -220,11 +237,11 @@ export function mountDirect({ api, demoList, getCampaign, flush, commit, optouts
     await flush();
     const c = getCampaign(), wasDirect = isDirect(c);
     if (!wasDirect && !(await ask('Use Direct Email for this campaign?', `"${displayName(c)}" will be locked to Direct Email and cannot be exported for Mergo unless you withdraw it. Nothing is sent yet.`, 'Use Direct Email'))) return null;
-    const optOuts = await optOutList();
+    const optOuts = await optOutList(), attachments = await readAttachments(getCampaign());
     const locked = lockToDirect(getCampaign(), now());
     await commit(locked);                                // lock here first, so Mergo is closed before the server has it
     try {
-      return await api.submit(c.id, { type: c.type, name: c.name, subject: c.subject, bodyHtml: c.bodyHtml, fallbacks: c.fallbacks, recipients: c.recipients, mergoExported: liveExports(c).length > 0, optOuts });
+      return await api.submit(c.id, { type: c.type, name: c.name, subject: c.subject, bodyHtml: c.bodyHtml, fallbacks: c.fallbacks, recipients: c.recipients, attachments, mergoExported: liveExports(c).length > 0, optOuts });
     } catch (e) {
       if (!wasDirect && e.status >= 400 && e.status < 500) await commit(releaseDirect(getCampaign(), now()));   // surely not taken
       throw e;
@@ -257,9 +274,10 @@ export function mountDirect({ api, demoList, getCampaign, flush, commit, optouts
     else send(KIND.TEST, 'Send a real test?', `${plural(t.length, 'real email')} will be sent from ${mailbox.email} to ${t.join(', ')}. No Candidate gets one.`, 'Send test');
   });
   $('#deSend').addEventListener('click', () => {
-    const { simulated, mailbox } = S.session.settings, n = S.view.eligible;
+    const { simulated, mailbox } = S.session.settings, n = S.view.eligible, { again, attachments: a } = S.view;
+    const extra = `${a.length ? ` Each has ${plural(a.length, 'file')} attached: ${a.map(f => f.name).join(', ')}.` : ''}${again.length ? ` ${plural(again.length, 'Candidate')} already got this same email before.` : ''}`;
     if (simulated) send(KIND.CAMPAIGN, 'Start the simulation?', `The fake sender handles ${plural(n, 'recipient')} and makes up the results. No email leaves this computer.`, 'Start simulation');
-    else send(KIND.CAMPAIGN, 'Send this campaign?', `${plural(n, 'real email')} will be sent from ${mailbox.email}. Emails that were sent can't be taken back.`, `Send ${plural(n, 'email')}`);
+    else send(KIND.CAMPAIGN, 'Send this campaign?', `${plural(n, 'real email')} will be sent from ${mailbox.email}.${extra} Emails that were sent can't be taken back.`, `Send ${plural(n, 'email')}`);
   });
   $('#deVerifyBtn').addEventListener('click', () => act(() => api.verify(S.view.id, $('#deVerifyBtn').dataset.run), '✔ Test confirmed'));
 

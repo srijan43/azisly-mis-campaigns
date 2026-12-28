@@ -360,3 +360,17 @@ test('gmail:setup copies the credentials without showing them', () => {
     assert.match(go(json), /Web application/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('attachments go through the upload address, and a refused size is a sure failure', async t => {
+  const x = await setup(t, ON), c = readyCampaign('c1', INTERNAL.slice(0, 2)), pdf = Buffer.from('%PDF-1.4 fictional brochure');
+  const v = await x.service.submit(x.user, 'c1', payload(c, { attachments: [{ name: 'Brochure.pdf', data: pdf.toString('base64') }] }));
+  await x.repo.verifyMailbox(x.g.email, 'c1', x.user.id, x.clock().toISOString());
+  await x.service.approve(x.user, 'c1', { approvalHash: v.approvalHash, count: 2, confirmed: true });
+  x.g.onSend = m => (m.to === INTERNAL[1].email ? { error: [413, 'uploadTooLarge', 'Too large'] } : {});
+  await x.start(); await x.rounds(5);
+  const run = await x.run();
+  assert.deepEqual(run.messages.map(m => m.status), ['Accepted', 'Failed']);
+  assert.ok(x.g.calls.includes('POST /upload/messages/send'));
+  assert.ok(x.g.sent[0].upload && x.g.sent[0].raw.includes('filename="Brochure.pdf"') && x.g.sent[0].raw.includes(pdf.toString('base64')));
+  assert.ok(x.g.sent[0].headers.some(h => h.name === 'X-Azisly-Message'));
+});

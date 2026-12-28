@@ -11,7 +11,7 @@ import { ConflictError } from './errors.js';
 
 const sql = f => readFileSync(new URL(f, import.meta.url), 'utf8');
 /** Applied in order; pragma user_version says how many a database already has. Never edit one that was released. */
-const MIGRATIONS = [sql('./schema.sql'), sql('./002-gmail.sql'), sql('./003-demo-list.sql')];
+const MIGRATIONS = [sql('./schema.sql'), sql('./002-gmail.sql'), sql('./003-demo-list.sql'), sql('./004-attachments.sql')];
 const LEFT = MAY_HAVE_LEFT.map(s => `'${s}'`).join(', ');
 const J = JSON.stringify;
 const isUnique = e => /UNIQUE constraint failed/.test(e?.message);
@@ -25,7 +25,7 @@ const toCampaign = r => r && ({
 const toRun = r => r && ({
   id: r.id, campaignId: r.campaign_id, version: r.version, kind: r.kind, provider: r.provider, account: r.account, simulated: !!r.simulated, scenario: r.scenario,
   status: r.status, contentHash: r.content_hash, subject: r.subject, bodyHtml: r.body_html, fallbacks: JSON.parse(r.fallbacks),
-  excluded: JSON.parse(r.excluded), startedAt: r.started_at, finishedAt: r.finished_at,
+  excluded: JSON.parse(r.excluded), again: JSON.parse(r.again), startedAt: r.started_at, finishedAt: r.finished_at,
 });
 const toMessage = r => r && ({
   id: r.id, runId: r.run_id, campaignId: r.campaign_id, kind: r.kind, simulated: !!r.simulated, contentHash: r.content_hash, seq: r.seq,
@@ -101,9 +101,15 @@ export function openSqlite(file) {
             content_hash = excluded.content_hash, submitted_by = excluded.submitted_by, submitted_at = excluded.submitted_at,
             approval_hash = null, approved_by = null, approved_at = null, approved_count = null`,
         c.id, c.type, c.name, c.subject, c.bodyHtml, J(c.fallbacks), J(c.recipients), c.contentHash, userId, at);
+        run('delete from attachments where campaign_id = ?', c.id);
+        (c.attachments || []).forEach((f, i) => run('insert into attachments (campaign_id, seq, name, size, data) values (?, ?, ?, ?, ?)', c.id, i, f.name, f.size, f.data));
         for (const o of optOuts) run('insert into suppressions (email, simulated, reason, created_at) values (?, 0, ?, ?) on conflict do nothing', o.email, o.reason, at);
         log({ userId, action: 'submit', campaignId: c.id, detail: `${c.recipients.length} recipients` }, at);
       });
+    },
+    /** The files of the submitted copy: [{ name, size }], with data when asked. */
+    async listAttachments(campaignId, { data = false } = {}) {
+      return all(`select name, size${data ? ', data' : ''} from attachments where campaign_id = ? order by seq`, campaignId).map(f => ({ name: f.name, size: f.size, ...(data ? { data: Buffer.from(f.data) } : {}) }));
     },
     async approveCampaign(id, version, { hash, count }, userId, at) {
       tx(() => {
@@ -118,6 +124,7 @@ export function openSqlite(file) {
         if (one(`select 1 from runs where campaign_id = ? and status = 'Sending'`, id)) throw new ConflictError('This campaign is still sending. Stop it first.');
         if (one(`select 1 from messages where campaign_id = ? and kind = 'campaign' and simulated = 0 and status in (${LEFT})`, id)) throw new ConflictError('Real emails were already sent for this campaign, so it cannot move to Mergo.');
         run(`update campaigns set state = 'Released', approval_hash = null, approved_by = null, approved_at = null, approved_count = null where id = ?`, id);
+        run('delete from attachments where campaign_id = ?', id);
         log({ userId, action: 'withdraw', campaignId: id }, at);
       });
     },
@@ -181,9 +188,9 @@ export function openSqlite(file) {
             throw new ConflictError('The campaign changed. Check it and approve again.');
           }
           const id = randomUUID(), sim = r.simulated ? 1 : 0;
-          run(`insert into runs (id, request_id, campaign_id, version, kind, provider, account, simulated, scenario, status, content_hash, subject, body_html, fallbacks, excluded, started_by, started_at)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Sending', ?, ?, ?, ?, ?, ?, ?)`,
-          id, r.requestId, r.campaignId, r.version, r.kind, r.provider, r.account, sim, r.scenario, r.contentHash, r.subject, r.bodyHtml, J(r.fallbacks), J(r.excluded), userId, at);
+          run(`insert into runs (id, request_id, campaign_id, version, kind, provider, account, simulated, scenario, status, content_hash, subject, body_html, fallbacks, excluded, again, started_by, started_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Sending', ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, r.requestId, r.campaignId, r.version, r.kind, r.provider, r.account, sim, r.scenario, r.contentHash, r.subject, r.bodyHtml, J(r.fallbacks), J(r.excluded), J(r.again ?? []), userId, at);
           recipients.forEach((p, i) => run(`insert into messages (id, run_id, campaign_id, kind, simulated, content_hash, seq, email, recipient, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             randomUUID(), id, r.campaignId, r.kind, sim, r.contentHash, i, p.email, J(p.recipient), at));
           log({ userId, action: `start ${r.kind}`, campaignId: r.campaignId, detail: `${recipients.length} recipients, ${r.provider}` }, at);

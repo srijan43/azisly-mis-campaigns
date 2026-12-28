@@ -26,8 +26,8 @@ If Playwright says its browser is missing, run `npx playwright install chromium`
 
 | Page | Purpose |
 |---|---|
-| **Audience** | Upload an MIS-format .xlsx. The official MIS rules clean every row; rows to fix and duplicates are listed, not imported. Filter, search and select across pages, then **Create Campaign**. |
-| **Campaign builder** | Templates, rich text, `{{Name}}` `{{Course}}` `{{Passing Year}}` `{{College}}`, and a live preview per recipient. A checklist must pass before **Ready**. The **Mergo** tab exports the spreadsheet, guides the send and imports Mergo's results. |
+| **Candidates** | Upload an MIS-format .xlsx. The official MIS rules clean every row; rows to fix and duplicates are listed, not imported. Filter, search and select across pages, then **Create Campaign**. |
+| **Campaign builder** | Templates, rich text, `{{Name}}` `{{Course}}` `{{Passing Year}}` `{{College}}`, a signature list, attached PDF, Word and Excel files, and a live preview per recipient. A checklist must pass before **Ready**. The **Mergo** tab exports the spreadsheet, guides the send and imports Mergo's results. |
 | **Campaign management** | Overview, searchable history, and full details of each campaign. |
 
 ## Rules worth knowing

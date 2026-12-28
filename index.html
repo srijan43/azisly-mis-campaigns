@@ -17,7 +17,7 @@
   <aside class="side">
     <div class="brand">Azisly<span>.ai</span><small>MIS · Campaigns</small></div>
     <nav aria-label="Main">
-      <a href="#audience" data-page="audience">Audience</a>
+      <a href="#candidates" data-page="audience">Candidates</a>
       <a href="#builder" data-page="builder">Campaign builder</a>
       <a href="#history" data-page="history">Campaign management</a>
     </nav>
@@ -26,7 +26,7 @@
 
   <main class="work">
     <header class="top">
-      <h1 id="pageTitle">Audience</h1>
+      <h1 id="pageTitle">Candidates</h1>
       <span class="badge" title="All Candidates are fictional and use example.com addresses">Prototype · fictional Candidate data</span>
     </header>
 
@@ -107,12 +107,12 @@
         <div class="row between wrap">
           <div>
             <h2>Campaigns</h2>
-            <p class="sub">All campaigns saved in this browser. To start a new one, select Candidates on <a href="#audience">Audience</a> and click <b>Create Campaign</b>.</p>
+            <p class="sub">All campaigns saved in this browser. To start a new one, select Candidates on the <a href="#candidates">Candidates</a> page and click <b>Create Campaign</b>.</p>
           </div>
-          <a class="btn primary" href="#audience">Select recipients</a>
+          <a class="btn primary" href="#candidates">Select recipients</a>
         </div>
         <div class="scroll" style="margin-top:16px"><table class="tbl" id="campTable"></table></div>
-        <div class="empty" id="campEmpty" hidden><p><b>No campaigns yet.</b> Select Candidates on Audience and click Create Campaign.</p></div>
+        <div class="empty" id="campEmpty" hidden><p><b>No campaigns yet.</b> Select Candidates on the Candidates page and click Create Campaign.</p></div>
       </div>
 
       <!-- Campaign editor -->
@@ -183,8 +183,21 @@
                   <div class="varbtns" id="varBtns"></div>
                 </div>
                 <div class="fallback">
+                  <label class="lbl small" for="sigPick">Signature</label>
+                  <div class="row wrap gap8 sig"><select class="sel" id="sigPick"></select><button class="link" type="button" id="sigEdit">Edit signatures</button></div>
+                </div>
+                <div class="fallback">
                   <label class="lbl small" for="fbCollege">If a Candidate has no College, show</label>
                   <input class="field" id="fbCollege" maxlength="60" placeholder="leave empty to show nothing" autocomplete="off">
+                </div>
+                <div class="attach">
+                  <div class="row between wrap gap8">
+                    <div><h4 class="lbl">Attachments</h4><p class="muted small" id="atNote"></p></div>
+                    <button class="btn outline" type="button" id="atBtn">Attach files</button>
+                  </div>
+                  <input type="file" id="atIn" multiple hidden aria-label="Files to attach">
+                  <ul id="atList" hidden></ul>
+                  <p class="ferr small" id="atErr" role="alert"></p>
                 </div>
               </div>
             </div>
@@ -197,7 +210,7 @@
                     <h3><span id="rcCount">0</span> recipients</h3>
                     <p class="sub small" id="rcFilters"></p>
                   </div>
-                  <a class="btn outline" href="#audience">Change selection on Audience</a>
+                  <a class="btn outline" href="#candidates">Change selection</a>
                 </div>
                 <div class="chips" id="rcBreakdown"></div>
                 <div class="row wrap gap8" style="margin:14px 0 10px">
@@ -207,7 +220,7 @@
                 <div class="scroll"><table class="tbl small-tbl" id="rcTable"></table></div>
                 <div class="empty" id="rcEmpty" hidden></div>
                 <div class="pager" id="rcPager"></div>
-                <p class="muted small">Recipients are a snapshot taken when the campaign was created. Later changes on Audience don't change this list.</p>
+                <p class="muted small">Recipients are a snapshot taken when the campaign was created. Later changes on the Candidates page don't change this list.</p>
               </div>
             </div>
 
@@ -267,6 +280,7 @@
                   <button class="btn outline" id="mgCopyBody" type="button">Copy formatted body</button>
                   <a class="btn ghost" href="https://mail.google.com/mail/u/0/#inbox?compose=new" target="_blank" rel="noopener noreferrer">Open Gmail compose ↗</a>
                 </div>
+                <div class="notice info small" id="mgFiles" hidden></div>
                 <ol class="howto">
                   <li>In Gmail, click <b>Compose</b>. Paste the subject into <b>Subject</b> and the body into the message. Keep the <code>{{…}}</code> variables exactly as they are.</li>
                   <li>Leave <b>To</b> empty and close the window: Gmail saves it as a draft.</li>
@@ -356,6 +370,8 @@
                     <div class="step-h"><span class="num">2</span><div><h3>Confirm recipients and approve</h3><p class="sub small">Opted-out, duplicate and invalid addresses are left out. The approval covers exactly this content and these people. If either changes, approve again.</p></div></div>
                     <div class="stats" id="deCounts"></div>
                     <div id="deLeftOut"></div>
+                    <div class="notice info small" id="deFiles" hidden></div>
+                    <div class="notice warn small" id="deAgain" hidden></div>
                     <label class="confirm"><input type="checkbox" id="deConfirm"> <span id="deConfirmText"></span></label>
                     <div class="row wrap gap8 de-gap"><button class="btn primary" type="button" id="deApprove" disabled>Approve campaign</button><span class="small" id="deApproval"></span></div>
                   </div>
@@ -410,6 +426,7 @@
                 <div><span>From</span><b id="pvFrom">Your Gmail account, sent through Mergo</b></div>
                 <div><span>To</span><b id="pvTo">–</b></div>
                 <div><span>Subject</span><b id="pvSubject">–</b></div>
+                <div id="pvFilesRow" hidden><span>Files</span><b id="pvFiles"></b></div>
               </div>
               <iframe id="pvFrame" title="Personalised email preview" sandbox="allow-same-origin"></iframe>
               <div class="pfoot">
@@ -484,7 +501,7 @@
         </div>
         <div class="card">
           <h3>Recipient snapshot</h3>
-          <p class="sub small"><span id="hvRecN"></span>, as saved in the campaign. Later changes on Audience don't change this list.</p>
+          <p class="sub small"><span id="hvRecN"></span>, as saved in the campaign. Later changes on the Candidates page don't change this list.</p>
           <div class="scroll hv-gap"><table class="tbl" id="hvRecTable"></table></div>
           <div class="pager" id="hvRecPager"></div>
         </div>
@@ -524,6 +541,19 @@
     <input class="field" id="linkUrl" placeholder="https://" autocomplete="off">
     <p class="ferr small" id="linkErr"></p>
     <div class="row end gap8"><button class="btn outline" value="cancel" type="button" id="linkNo">Cancel</button><button class="btn primary" value="ok" id="linkYes">Add link</button></div>
+  </form>
+</dialog>
+<dialog id="sigDlg">
+  <form method="dialog" id="sigForm">
+    <h2>Signatures</h2>
+    <label class="lbl" for="sigWhich">Signature</label>
+    <select class="sel" id="sigWhich"></select>
+    <label class="lbl" for="sigName">Name in the list</label>
+    <input class="field" id="sigName" maxlength="60" autocomplete="off">
+    <label class="lbl" for="sigText">Text at the end of the email</label>
+    <textarea class="field" id="sigText" rows="6" maxlength="1000" placeholder="Best regards,&#10;Full name&#10;Job title, Azisly&#10;Phone number"></textarea>
+    <p class="ferr small" id="sigErr" role="alert"></p>
+    <div class="row end gap8"><button class="link danger" type="button" id="sigDel">Delete</button><button class="btn outline" type="button" id="sigNo">Cancel</button><button class="btn primary" id="sigYes">Save signature</button></div>
   </form>
 </dialog>
 <div class="toast" id="toast" role="status" hidden></div>

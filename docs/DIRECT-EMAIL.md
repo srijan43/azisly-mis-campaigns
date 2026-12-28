@@ -45,9 +45,11 @@ src/domain/direct.js              rules shared by page and server
 | Mergo or Direct Email, never both | Choosing Direct Email locks Mergo; a downloaded recipient spreadsheet locks Direct Email. **Withdraw** gives the campaign back, but never after a real send. |
 | Only admins | Every route except sign-in needs an admin session. One admin can approve and send. |
 | Approval | The admin confirms that Azisly may email these Candidates. It covers the exact mailbox, content and people. Any change needs a new approval. It is recorded with the user and time. |
-| Who is left out | Invalid, duplicate and example addresses, opt-outs, addresses that bounced as wrong, and people who got the same content in another campaign. |
+| Who is left out | Invalid, duplicate and example addresses, opt-outs, and addresses that bounced as wrong. |
+| Sending the same email again | A new campaign may repeat an email. Who already got it is shown before the approval, and the approval covers exactly these people. If two campaigns with the same content run at the same time, nobody gets it twice without that notice. |
+| Attachments | PDF, Word and Excel, at most 5 files and 10 MB together. The server checks that the content matches the file ending. The approval covers the files: changing one needs a new approval. The files are stored in the database until the campaign is withdrawn. |
 | Opt-outs | Every email has an Unsubscribe link and header. Those requests and "unsubscribe" replies are found in the mailbox about once a minute and added to the opt-out list, for Mergo too. Checked again before every email. |
-| No duplicates | One real run per campaign and one row per Mail ID, unique in the database. A send without a clear answer is never repeated. |
+| No accidental duplicates | One real run per campaign and one row per Mail ID, unique in the database. A send without a clear answer is never repeated. |
 | Limits | `DIRECT_DAILY_CAP` (200) in 24 hours and `DIRECT_PER_MINUTE` (20). When Gmail reports its own limit, sending pauses until the time Gmail gives. |
 
 There are no consent forms or document uploads. Azisly is still responsible for having the right to email these Candidates: Google's [use policy](https://workspace.google.com/intl/en/terms/use_policy/) forbids unsolicited mass email and allows suspending the account.

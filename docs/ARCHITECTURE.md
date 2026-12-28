@@ -61,7 +61,7 @@ azisly-mis-campaigns/
     services/
       candidates/index.js       fixture source                     (Phase 1)
       candidates/local.js       LocalStorage store, unique Mail ID and phone (Phase 2)
-      handoff.js                Audience to Builder selection handoff (Phase 2)
+      handoff.js                Candidates page to Builder selection handoff (Phase 2)
       campaigns/local.js        campaign store: list, get, save, remove (Phase 3)
       optouts/local.js          opt-out list                       (Phase 4)
       storage.js                safe reads and writes, usage       (Phase 6)
@@ -87,15 +87,17 @@ azisly-mis-campaigns/
   fallbacks: { College: 'your college' }, // text used when an optional value is empty
   recipients: [{ candidateId, name, email, phone, course, passing_year, college }],  // snapshot
   removed: [ ...same shape ],             // removed recipients, can be restored
-  audience: { filters: { courses, years, q }, selected },  // Audience filters when created
+  audience: { filters: { courses, years, q }, selected },  // filters on the Candidates page when created
   status: 'Draft' | 'Ready' | 'Exported', // never 'Sent'
   exports: [{ id, kind: 'live' | 'test', at, file, rows: [{Email, Name, Course, Passing Year, College}],
               excluded, samples, results: null | { file, importedAt, matched, missing, unmatched, duplicates, statusCounts } }],
+  signature: { id, html, replaced },       // optional: the signature written into bodyHtml (src/domain/signatures.js)
+  attachments: [{ id, name, size }],       // optional: the bytes are in IndexedDB (src/services/files.js)
   type: 'Production' | 'Test',             // explicit; Test never counts and can only make test sheets
   note,                                    // optional text shown in the details (demo workspace)
   createdAt, updatedAt, readyAt, exportedAt }
 ```
-- Recipients are a **snapshot** taken when the campaign is created from Audience. Later changes to Candidates, including clearing them, never change a saved campaign.
+- Recipients are a **snapshot** taken when the campaign is created on the Candidates page. Later changes to Candidates, including clearing them, never change a saved campaign.
 - Draft → Ready only when the checklist (`validateCampaign`) has no errors. Ready locks content and recipients; Back to Draft unlocks them.
 - Personalisation (`src/domain/personalise.js`) supports exactly `{{Name}}`, `{{Course}}`, `{{Passing Year}}`, `{{College}}`, case- and space-sensitive like Mergo. Values are HTML-escaped when merged into the body.
 - Ready → Exported on the first recipient download. Exported is final: content and recipients stay locked, and each export keeps the exact rows it wrote. A test export does not change the status.

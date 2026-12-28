@@ -5,6 +5,7 @@ import { $, esc, fmtN, plural, toast, ask, fmtTime } from './ui.js';
 import { previewDoc, autoFit } from './frame.js';
 import { exportsTable, resultCard } from './results.js';
 import { paginate } from '../domain/audience.js';
+import { listText } from '../domain/attachments.js';
 import { STATUS, TYPE, displayName, isTestCampaign, liveExports, setCampaignType, methodName } from '../domain/campaign.js';
 import { sanitizeHtml, htmlToText } from '../domain/sanitize.js';
 import {
@@ -86,7 +87,7 @@ export function mountHistory({ campaigns, navigate, loadDemo }) {
         <td class="actions"><a class="btn outline" href="#history/${encodeURIComponent(r.id)}" aria-label="View campaign ${esc(r.name)}">View<span>campaign</span></a></td></tr>`).join('')}</tbody>` : '';
     $('#hEmpty').hidden = !!pg.rows.length;
     $('#hEmpty').innerHTML = S.rows.length ? '<p>No campaigns match this search and these filters.</p>'
-      : '<p><b>No campaigns yet.</b> Select Candidates on <a href="#audience">Audience</a> and click Create Campaign.</p><button class="btn outline" id="hDemo" type="button">Load the demo workspace</button><p class="small">Fictional Candidates and campaigns, plus the verified live-test result.</p>';
+      : '<p><b>No campaigns yet.</b> Select Candidates on the <a href="#candidates">Candidates</a> page and click Create Campaign.</p><button class="btn outline" id="hDemo" type="button">Load the demo workspace</button><p class="small">Fictional Candidates and campaigns, plus the verified live-test result.</p>';
     $('#hPager').innerHTML = pager(pg, 'hp');
   }
   const pager = (pg, attr) => (pg.pages > 1 ? `<button class="btn outline" type="button" data-${attr}="-1" ${pg.page ? '' : 'disabled'}>‹ Previous</button>
@@ -139,7 +140,7 @@ export function mountHistory({ campaigns, navigate, loadDemo }) {
 
     $('#hvFacts').innerHTML = [
       ['Campaign type', esc(c.type)], ['Sending method', esc(methodName(c))], ['Created', esc(fmtTime(c.createdAt))], ...(c.readyAt ? [['Marked Ready', esc(fmtTime(c.readyAt))]] : []), ...(c.exportedAt ? [['First exported', esc(fmtTime(c.exportedAt))]] : []),
-      ['Last change', esc(fmtTime(c.updatedAt))], ['Course', few(row.courses, 14)], ['Passing Out Year', few(row.years, 20)], ['Recipients', fmtN(row.recipients)],
+      ['Last change', esc(fmtTime(c.updatedAt))], ['Course', few(row.courses, 14)], ['Passing Out Year', few(row.years, 20)], ['Recipients', fmtN(row.recipients)], ...(c.attachments?.length ? [['Attachments', esc(listText(c.attachments))]] : []),
       ['If College is empty', c.fallbacks?.College ? `"${esc(c.fallbacks.College)}"` : '<span class="muted">left blank</span>'],
     ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
 
